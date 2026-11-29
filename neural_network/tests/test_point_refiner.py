@@ -6,7 +6,7 @@ import torch
 from PIL import Image
 
 from neural_network.archery_ml.refinement.point_refiner import (
-    PointRefiner, extract_patch, refine,
+    PointRefiner, extract_patch, refine, evaluate_point_refiner,
 )
 
 
@@ -17,6 +17,23 @@ class PointRefinerTest(unittest.TestCase):
         self.assertEqual((96, 96), patch.size)
         self.assertAlmostEqual(.01, transform.to_fraction(47.5, 47.5, 96)[0], places=2)
         self.assertAlmostEqual(.02, transform.to_fraction(47.5, 47.5, 96)[1], places=2)
+
+    def test_synthetic_metrics_reject_worse_localization(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "image.png"
+            Image.new("RGB", (512, 512), "white").save(path)
+            class CenterModel(torch.nn.Module):
+                def forward(self, pixels):
+                    result = torch.full((len(pixels), 1, 24, 24), -20.)
+                    result[:, :, 12, 12] = 20.
+                    return result
+            dataset = type("ExampleSet", (), {"examples": [(path, (.5, .5), (.5, .5))]})()
+            config = {"size": 96, "span_fraction": .12,
+                      "max_displacement_fraction": .035, "min_confidence": .7}
+            metrics = evaluate_point_refiner(CenterModel(), dataset, config)
+            self.assertEqual("FAIL", metrics["synthetic_gate"])
+            self.assertEqual(1, metrics["samples"])
+            self.assertEqual(1., metrics["worsened_rate_on_accepted"])
 
     def test_model_shape_and_abstention(self):
         torch.manual_seed(0)

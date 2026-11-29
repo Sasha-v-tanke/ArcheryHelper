@@ -12,13 +12,14 @@ from neural_network.archery_ml.refinement.detector import train_refinement
 from neural_network.archery_ml.refinement.audit import audit
 from neural_network.archery_ml.refinement.matcher import MatchThresholds
 from neural_network.archery_ml.refinement.point_refiner import train_point_refiner
+from neural_network.archery_ml.refinement.point_proposals import propose_refinements
 from neural_network.archery_ml.refinement.workspace import ReviewWorkspace
 from neural_network.archery_ml.review_stage4 import _sha256, build_queue
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Owner-assisted raw dataset refinement")
-    parser.add_argument("command", choices=["version", "seed", "train-detector", "audit", "import-audit", "train-refiner"])
+    parser.add_argument("command", choices=["version", "seed", "train-detector", "audit", "import-audit", "train-refiner", "refine-points"])
     parser.add_argument("--manifest", type=Path, default=Path("data/manifests/dataset_manifest.json"))
     parser.add_argument("--snapshot", type=Path, default=Path("data/snapshots/dataset_snapshot.json"))
     parser.add_argument("--data-root", type=Path, default=Path("data"))
@@ -34,16 +35,25 @@ def main() -> None:
     parser.add_argument("--model-metadata", type=Path)
     parser.add_argument("--audit-dir", type=Path)
     args = parser.parse_args()
+    if args.command == "refine-points":
+        if args.checkpoint is None or args.model_metadata is None:
+            parser.error("refine-points requires --checkpoint and --model-metadata")
+        result = propose_refinements(manifest=args.manifest, checkpoint=args.checkpoint,
+            model_metadata=args.model_metadata, data_root=args.data_root,
+            audits_root=args.output_root or args.data_root / "refinement/audits", device=args.device)
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+        return
     if args.command == "import-audit":
-        if args.audit_dir is None or args.geometry_results is None:
-            parser.error("import-audit requires --audit-dir and --geometry-results")
+        if args.audit_dir is None:
+            parser.error("import-audit requires --audit-dir")
         queue, assets = build_queue(args.manifest, args.geometry_results, args.data_root)
         workspace = ReviewWorkspace(args.workspace or args.data_root / "refinement/workspace" / f"{_sha256(args.manifest)}.sqlite3",
             _sha256(args.manifest), queue, {sample["id"]: assets[f"image-{i}"]
                 for i, sample in enumerate(queue)})
         metadata = json.loads((args.audit_dir / "metadata.json").read_text(encoding="utf-8"))
         proposals = json.loads((args.audit_dir / "proposals.json").read_text(encoding="utf-8"))
-        if metadata.get("geometry_sha256") != _sha256(args.geometry_results):
+        current_geometry_sha = _sha256(args.geometry_results) if args.geometry_results else None
+        if metadata.get("geometry_sha256") != current_geometry_sha:
             raise ValueError("audit geometry differs from selected geometry")
         if any(p.get("model_sha256") != metadata.get("model_sha256")
                or p.get("geometry_sha256") != metadata.get("geometry_sha256")

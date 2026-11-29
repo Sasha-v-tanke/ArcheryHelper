@@ -1,6 +1,6 @@
-# Stage 4.5 — Dataset refinement (work in progress)
+# Stage 4.5 — Dataset refinement
 
-This downstream change depends on Stage 5 PR #13. It keeps owner review separate from independently approved Stage 4 training data. An owner's `VERIFIED` review is not a production approval.
+This change builds on Stage 4 and precedes Stage 5. It keeps owner review separate from independently approved Stage 4 training data. An owner's `VERIFIED` review is not a production approval.
 
 ## Available now
 
@@ -13,6 +13,8 @@ python -m archery_ml.review_stage4 \
 ```
 
 The local page displays original images and their raw impact points. Each image has a review state, multiple issue reasons, a separate coverage state, and five explicit completeness assertions. Add, move, remove and restore points; set face ownership; undo and redo local edits; export the review; or import the former version 1/2 coordinate audit. Prior `ok` verdicts import as uncertain and require a fresh completeness check.
+
+The page's workflow panel shows live review counts and runs version publication, seed preparation, training, audit, proposal import, PointRefiner, and out-of-fold audit as persistent background jobs. Select IDs from the catalog, launch a single job, and inspect its result or failure in **Запуски и отчёты**. Jobs interrupted by a server restart are marked `INTERRUPTED`; restart them explicitly. Launch the page with `--geometry-results` pointing to confirmed Stage 3 results to enable geometry-dependent jobs. After publishing a derived version, reopen the page with that version's manifest to inspect and decide its proposals. The panel never bypasses the owner verification or Stage 4 gates.
 
 Confirmed edits are written to `data/refinement/workspace/<manifest-sha256>.sqlite3`. The server checks source image and annotation hashes, manifest identity, and review revision. Another browser tab editing the same revision receives a conflict instead of silently overwriting work. The original manifest and photos are never changed by review actions.
 
@@ -101,6 +103,6 @@ python -m neural_network.archery_ml.refinement oof \
 
 At least three independent groups with usable positives are required. Each fold reserves a separate audit group, a validation group and training groups; exact source/crop duplicates across groups are rejected. The iteration directory is published only after all folds succeed.
 
-## Current limits
+## Data and acceptance limits
 
-Automated job management, automated job management, browser zoom around the cursor, full end-to-end validation on real photos, and production export are not yet connected. No real model training or performance result is claimed. The current raw photo set must still be audited by a human. The Stage 4 independent review and Stage 5 release gates remain in force.
+No real model performance result is claimed. The current raw photo set must still be audited by a human, and selected Stage 3 geometry must correspond exactly to those originals. Production export needs an independent Stage 4 review, followed by its own quality gates in Stage 5. Synthetic PointRefiner checks do not grant a real-data quality pass.

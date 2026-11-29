@@ -26,6 +26,17 @@ python -m neural_network.archery_ml.refinement version \
 
 `data/refinement/versions/dataset-<digest>/` contains a derived manifest, snapshot, change log, review summary and metadata. Only edits from completely verified images are applied. The source manifest and Stage 2.5 snapshot must match; the new directory is published without replacing an existing version. This version is an owner-reviewed raw dataset, **not** a canonical Stage 4 training manifest.
 
+To build an experimental seed after confirming Stage 3 geometry for the exact originals:
+
+```bash
+python -m neural_network.archery_ml.refinement seed \
+  --version data/refinement/versions/dataset-<digest> \
+  --geometry-results data/reports/<stage3-run>/geometry-results.json \
+  --data-root data
+```
+
+The seed requires confirmed Stage 3 face ownership, canonical RGB crops, valid invertible homographies, raw-to-canonical round trips, and separate train/val capture groups with positive hits. It is marked `owner_review_only` and cannot be substituted for an independently reviewed Stage 4 manifest. If groups, crops or geometry are absent, the command fails with the reason and publishes nothing.
+
 ## Current limits
 
-The selected Stage 3 geometry, canonical seed, auxiliary detector training, automatic audit, proposal review, PointRefiner, out-of-fold iteration, and production export are not yet connected. No real model training or performance result is claimed. The current raw photo set must still be audited by a human. The Stage 4 independent review and Stage 5 release gates remain in force.
+The auxiliary detector training, automatic audit, proposal review, PointRefiner, out-of-fold iteration, and production export are not yet connected. No real model training or performance result is claimed. The current raw photo set must still be audited by a human. The Stage 4 independent review and Stage 5 release gates remain in force.

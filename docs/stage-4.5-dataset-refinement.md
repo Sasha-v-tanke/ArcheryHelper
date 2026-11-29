@@ -16,6 +16,8 @@ The local page displays original images and their raw impact points. Each image 
 
 The page's workflow panel shows live review counts and runs version publication, seed preparation, training, audit, proposal import, PointRefiner, and out-of-fold audit as persistent background jobs. Select IDs from the catalog, launch a single job, and inspect its result or failure in **Запуски и отчёты**. Jobs interrupted by a server restart are marked `INTERRUPTED`; restart them explicitly. Launch the page with `--geometry-results` pointing to confirmed Stage 3 results to enable geometry-dependent jobs. After publishing a derived version, reopen the page with that version's manifest to inspect and decide its proposals. The panel never bypasses the owner verification or Stage 4 gates.
 
+Use Shift + arrow keys to move the selected point by one source pixel, Ctrl + mouse wheel to zoom around the cursor, and the viewport scrollbars to pan. The page rejects EXIF orientation other than 1 because the raw fractions would otherwise need a registered coordinate transform.
+
 Confirmed edits are written to `data/refinement/workspace/<manifest-sha256>.sqlite3`. The server checks source image and annotation hashes, manifest identity, and review revision. Another browser tab editing the same revision receives a conflict instead of silently overwriting work. The original manifest and photos are never changed by review actions.
 
 After explicitly verifying at least one image, publish a new raw-label version:
@@ -102,6 +104,8 @@ python -m neural_network.archery_ml.refinement oof \
 ```
 
 At least three independent groups with usable positives are required. Each fold reserves a separate audit group, a validation group and training groups; exact source/crop duplicates across groups are rejected. The iteration directory is published only after all folds succeed.
+
+In the local workflow panel, select the completed iteration and choose **Импорт out-of-fold предложений**. All fold suggestions are validated and imported together. A decision on one suggestion keeps independent pending suggestions on the same photo available; a manual annotation edit invalidates pending suggestions.
 
 ## Data and acceptance limits
 

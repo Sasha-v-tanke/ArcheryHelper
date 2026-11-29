@@ -1,0 +1,9 @@
+{
+  "seed": 42,
+  "size": 96,
+  "span_fraction": 0.12,
+  "jitter_fraction": 0.02,
+  "max_displacement_fraction": 0.035,
+  "min_confidence": 0.7,
+  "training": {"epochs": 25, "batch_size": 16, "learning_rate": 0.001, "repetitions": 8}
+}

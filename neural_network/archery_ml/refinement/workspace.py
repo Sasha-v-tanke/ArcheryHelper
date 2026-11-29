@@ -6,6 +6,7 @@ Stage 4 review or modifies the input manifest and photographs.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import sqlite3
@@ -114,8 +115,10 @@ def _face(value: Any, sample: dict[str, Any]) -> None:
 
 
 class ReviewWorkspace:
-    def __init__(self, path: Path, manifest_sha256: str, queue: list[dict[str, Any]]) -> None:
+    def __init__(self, path: Path, manifest_sha256: str, queue: list[dict[str, Any]],
+                 source_paths: dict[str, Path] | None = None) -> None:
         self.path = path
+        self.source_paths = source_paths or {}
         self.manifest_sha256 = manifest_sha256
         self.queue = {sample["id"]: sample for sample in queue}
         if len(self.queue) != len(queue):
@@ -141,7 +144,14 @@ class ReviewWorkspace:
         connection.execute("PRAGMA busy_timeout=10000")
         return connection
 
+    def _check_source(self, sample_id: str) -> None:
+        if sample_id in self.source_paths:
+            path = self.source_paths[sample_id]
+            if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != self.queue[sample_id]["original_sha256"]:
+                raise ConflictError("original image changed after opening the workspace")
+
     def get(self, sample_id: str) -> dict[str, Any]:
+        self._check_source(sample_id)
         sample = self.queue[sample_id]
         with self._connect() as db:
             row = db.execute("SELECT manifest_sha, original_sha, annotation_sha, revision, data "
@@ -161,6 +171,7 @@ class ReviewWorkspace:
             raise ValueError("unknown sample ID")
         if type(revision) is not int or revision < 0:
             raise ValueError("invalid review revision")
+        self._check_source(sample_id)
         sample = self.queue[sample_id]
         normalized = validate_review(review, sample)
         payload = json.dumps(normalized, sort_keys=True, ensure_ascii=False, allow_nan=False)
@@ -192,6 +203,7 @@ class ReviewWorkspace:
             raise ValueError("audit contains unknown samples")
         updates = []
         for sample_id, record in document["results"].items():
+            self._check_source(sample_id)
             sample = self.queue[sample_id]
             if (not isinstance(record, dict)
                     or record.get("original_sha256") != sample["original_sha256"]
@@ -245,6 +257,8 @@ class ReviewWorkspace:
             if not isinstance(proposal, dict) or proposal.get("status") != "PENDING":
                 raise ValueError("only pending proposals may be imported")
             sample = self.queue.get(proposal.get("sample_id"))
+            if sample:
+                self._check_source(sample["id"])
             if not sample or proposal.get("original_sha256") != sample["original_sha256"] or (
                     proposal.get("base_annotation_sha256") != sample["raw_annotations_sha256"]):
                 raise ConflictError("proposal source image or annotations changed")
@@ -297,6 +311,7 @@ class ReviewWorkspace:
         if sample_id not in self.queue or type(revision) is not int:
             raise ValueError("invalid sample or revision")
         now = datetime.now(timezone.utc).isoformat()
+        self._check_source(sample_id)
         sample = self.queue[sample_id]
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")

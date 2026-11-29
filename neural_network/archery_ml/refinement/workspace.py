@@ -40,7 +40,7 @@ def _point(value: Any) -> list[float]:
 def _blank() -> dict[str, Any]:
     return {"review_state": "UNREVIEWED", "coverage": "UNCHECKED", "issues": [],
             "assertions": {name: False for name in ASSERTIONS}, "notes": "",
-            "corrections": {}, "added": [], "excluded": [], "face_assignments": {}}
+            "corrections": {}, "correction_sources": {}, "added": [], "excluded": [], "face_assignments": {}}
 
 
 def validate_review(value: Any, sample: dict[str, Any]) -> dict[str, Any]:
@@ -69,6 +69,14 @@ def validate_review(value: Any, sample: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(key, str) or not key.isdecimal() or str(int(key)) != key or int(key) >= len(raw):
             raise ValueError("unknown original annotation")
         corrections[key] = _point(point)
+    sources = review["correction_sources"]
+    if not isinstance(sources, dict) or set(sources) - set(corrections):
+        raise ValueError("correction provenance must match moved points")
+    for source in sources.values():
+        if (not isinstance(source, dict) or set(source) != {"source", "proposal_id"}
+                or source["source"] not in ("DETECTOR_PROPOSAL", "POINT_REFINER_PROPOSAL")
+                or not isinstance(source["proposal_id"], str)):
+            raise ValueError("invalid correction provenance")
     added = review["added"]
     if not isinstance(added, list) or len(added) > 1000:
         raise ValueError("invalid added points")
@@ -83,7 +91,8 @@ def validate_review(value: Any, sample: dict[str, Any]) -> dict[str, Any]:
         if item["id"] in ids:
             raise ValueError("duplicate annotation ID")
         ids.add(item["id"])
-        if item["id"].startswith("proposal-") and (item.get("source") != "DETECTOR_PROPOSAL"
+        if item["id"].startswith("proposal-") and (item.get("source") not in
+                ("DETECTOR_PROPOSAL", "POINT_REFINER_PROPOSAL")
                 or item.get("proposal_id") != item["id"][len("proposal-"):]):
             raise ValueError("model annotation provenance is required")
         item["point"] = _point(item["point"])
@@ -339,13 +348,17 @@ class ReviewWorkspace:
                 position = _point(position)
                 if kind == "ADD_IMPACT":
                     review["added"].append({"id": "proposal-" + proposal_id, "point": position,
-                        "face_index": proposal["face_index"], "source": "DETECTOR_PROPOSAL",
+                        "face_index": proposal["face_index"],
+                        "source": proposal.get("source", "DETECTOR_PROPOSAL"),
                         "proposal_id": proposal_id})
                 else:
                     index = proposal["annotation_index"]
                     if type(index) is not int or not 0 <= index < len(sample["raw"]):
                         raise ValueError("invalid proposal annotation index")
                     review["corrections"][str(index)] = position
+                    review["correction_sources"][str(index)] = {
+                        "source": proposal.get("source", "DETECTOR_PROPOSAL"),
+                        "proposal_id": proposal_id}
                 review["review_state"] = "NEEDS_CORRECTION"
                 review["coverage"] = "PARTIAL"
                 review["assertions"] = {name: False for name in ASSERTIONS}

@@ -271,7 +271,10 @@ class ReviewWorkspace:
             if not sample or proposal.get("original_sha256") != sample["original_sha256"] or (
                     proposal.get("base_annotation_sha256") != sample["raw_annotations_sha256"]):
                 raise ConflictError("proposal source image or annotations changed")
-            if (proposal.get("geometry_sha256") != sample["geometry_sha256"]
+            geometry_matches = (proposal.get("geometry_sha256") == sample["geometry_sha256"]
+                or (proposal.get("source") == "POINT_REFINER_PROPOSAL"
+                    and proposal.get("geometry_sha256") is None))
+            if (not geometry_matches
                     or proposal.get("annotation_revision") != self.manifest_sha256):
                 raise ConflictError("proposal geometry or manifest is stale")
             if (not isinstance(proposal.get("proposal_id"), str) or len(proposal["proposal_id"]) != 64

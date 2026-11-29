@@ -1,5 +1,6 @@
 """Review state stays bound to exact inputs and never self-approves production data."""
 
+import hashlib
 import json
 import tempfile
 import unittest
@@ -64,6 +65,16 @@ class RefinementWorkspaceTest(unittest.TestCase):
         self.assertEqual("UNCHECKED", saved["coverage"])
         with self.assertRaises(ConflictError):
             self.workspace.import_legacy(legacy)
+
+    def test_photo_changed_while_server_open_blocks_save(self):
+        photo = self.path.parent / "photo.bin"
+        photo.write_bytes(b"original")
+        sample = dict(self.sample, original_sha256=hashlib.sha256(photo.read_bytes()).hexdigest())
+        workspace = ReviewWorkspace(self.path.parent / "strict.sqlite3", "manifest", [sample],
+                                    {"image": photo})
+        photo.write_bytes(b"changed")
+        with self.assertRaises(ConflictError):
+            workspace.save("image", 0, _blank())
 
     def test_invalid_points_and_conflicting_edits(self):
         review = _blank()

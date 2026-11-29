@@ -52,7 +52,15 @@ class ReviewDeskTest(unittest.TestCase):
         self.assertEqual(_raw_labels_digest(self.sample), queue[0]["raw_annotations_sha256"])
         self.assertNotIn("reviewer", queue[0])
         self.assertNotIn("face_ownership_reviewed", queue[0])
-        self.assertIn("s.checked", PAGE)
+        self.assertIn("Красные кольца показывают исходные координаты", PAGE)
+        self.assertIn("background:transparent", PAGE)
+        self.assertNotIn("Независимый проверяющий", PAGE)
+
+    def test_raw_coordinate_audit_does_not_require_geometry(self):
+        queue, assets = build_queue(self.manifest, None, self.root)
+        self.assertEqual(1, len(queue))
+        self.assertEqual([], queue[0]["faces"])
+        self.assertEqual(self.original.resolve(), assets["image-0"])
 
     def test_unmatched_geometry_blocks_export_suggestion(self):
         self.geometry.write_text("{}")

@@ -50,6 +50,7 @@ def build_queue(manifest: Path, geometry_results: Path | None,
         original_hash = _sha256(original)
         with Image.open(original) as image:
             orientation = image.getexif().get(274, 1)
+            width, height = image.size
         asset_id = f"image-{len(queue)}"
         assets[asset_id] = original
         geometry = geometries.get(original_hash)
@@ -96,6 +97,7 @@ def build_queue(manifest: Path, geometry_results: Path | None,
             "id": sample.id, "split": sample.split, "original_url": f"/asset/{asset_id}",
             "original_sha256": original_hash, "raw_annotations_sha256": labels_hash,
             "raw": raw_labels, "faces": faces, "reasons": reasons,
+            "width": width, "height": height,
             "face_count": 3 if sample.target_metadata and sample.target_metadata.format == "TRIPLE" else 1,
             "geometry_path": str(geometry_results) if geometry_results else None,
             "geometry_sha256": geometry_hash,

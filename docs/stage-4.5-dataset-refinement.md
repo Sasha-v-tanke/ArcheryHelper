@@ -64,6 +64,15 @@ The site lists pending suggestions and lets the owner accept, reject or adjust t
 
 The current audit thresholds in the CLI are initial experimental values and need validation on real development images before interpreting metrics.
 
+The optional local PointRefiner experiment can be trained from the same verified seed:
+
+```bash
+python -m neural_network.archery_ml.refinement train-refiner \
+  --seed-dir data/refinement/seeds/seed-<digest> --data-root data
+```
+
+It extracts source-image patches around synthetically displaced, owner-verified points, skips patches with a nearby competing arrow, trains a compact heatmap model, and records an explicit `BLOCKED_REAL_VALIDATION` gate. It cannot be used to apply automatic coordinate changes until independent validation demonstrates improvement.
+
 ## Current limits
 
-PointRefiner, out-of-fold iteration, automated job management, and production export are not yet connected. No real model training or performance result is claimed. The current raw photo set must still be audited by a human. The Stage 4 independent review and Stage 5 release gates remain in force.
+PointRefiner proposal generation, out-of-fold iteration, automated job management, browser zoom around the cursor, full end-to-end validation on real photos, and production export are not yet connected. No real model training or performance result is claimed. The current raw photo set must still be audited by a human. The Stage 4 independent review and Stage 5 release gates remain in force.

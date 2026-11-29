@@ -137,6 +137,39 @@ def refine(model: PointRefiner, image: Image.Image, approximate: tuple[float, fl
             "confidence": confidence, "displacement": distance, "abstained": not accepted}
 
 
+def evaluate_point_refiner(model: PointRefiner, dataset: PatchDataset,
+                           config: dict, *, device: str = "cpu") -> dict:
+    """Compare localization with the same held-out synthetic offsets."""
+    baseline, corrected, improved = [], [], 0
+    abstained = catastrophic = 0
+    for path, truth, approximate in dataset.examples:
+        with Image.open(path) as image:
+            outcome = refine(model, image, approximate, size=config["size"],
+                span_fraction=config["span_fraction"],
+                max_displacement_fraction=config["max_displacement_fraction"],
+                min_confidence=config["min_confidence"], device=device)
+        before = math.dist(approximate, truth)
+        baseline.append(before)
+        if outcome["abstained"]:
+            abstained += 1
+            continue
+        after = math.dist(outcome["position"], truth)
+        corrected.append(after)
+        improved += after < before
+        catastrophic += after > max(2 * before, config["max_displacement_fraction"])
+    report = {"samples": len(baseline), "accepted": len(corrected),
+        "abstention_rate": abstained / len(baseline),
+        "baseline_median_fraction": float(np.median(baseline)),
+        "corrected_median_fraction": float(np.median(corrected)) if corrected else None,
+        "corrected_p90_fraction": float(np.percentile(corrected, 90)) if corrected else None,
+        "corrected_p95_fraction": float(np.percentile(corrected, 95)) if corrected else None,
+        "improvement_rate_on_accepted": improved / len(corrected) if corrected else None,
+        "worsened_rate_on_accepted": (len(corrected) - improved) / len(corrected) if corrected else None,
+        "catastrophic_corrections": catastrophic}
+    report["synthetic_gate"] = "PASS" if corrected and report["corrected_median_fraction"] < report["baseline_median_fraction"] and not catastrophic else "FAIL"
+    return report
+
+
 def train_point_refiner(*, seed_dir: Path, data_root: Path, config_path: Path,
                         output_root: Path, device: str = "cpu") -> Path:
     manifest, snapshot, samples = _seed_data(seed_dir, data_root)
@@ -181,11 +214,31 @@ def train_point_refiner(*, seed_dir: Path, data_root: Path, config_path: Path,
             best = validation
             torch.save({"model_state": model.state_dict(), "purpose": "point_refiner_only",
                         "seed_manifest_sha256": _hash(manifest), "config": config}, run / "best_model.pt")
+    best_state = torch.load(run / "best_model.pt", map_location="cpu", weights_only=True)
+    model.load_state_dict(best_state["model_state"])
+    model.eval()
+    validation = evaluate_point_refiner(model, val, config, device=device)
     _json(run / "config.json", config)
-    _json(run / "metrics.json", {"history": history, "quality_gate": "BLOCKED_REAL_VALIDATION"})
+    _json(run / "metrics.json", {"history": history, "synthetic_validation": validation,
+                               "quality_gate": "BLOCKED_REAL_VALIDATION", "synthetic_gate": validation["synthetic_gate"]})
     _json(run / "model_metadata.json", {"purpose": "point_refiner_only", "seed_id": seed_dir.name,
         "seed_manifest_sha256": _hash(manifest), "checkpoint_sha256": _hash(run / "best_model.pt"),
-        "train_groups": sorted({s.group_id for s in samples if s.split == "train"}),
-        "val_groups": sorted({s.group_id for s in samples if s.split == "val"}),
-        "quality_gate": "BLOCKED_REAL_VALIDATION"})
+        "train_groups": sorted({f"{s.source_id}:{s.group_id}" for s in samples if s.split == "train"}),
+        "val_groups": sorted({f"{s.source_id}:{s.group_id}" for s in samples if s.split == "val"}),
+        "quality_gate": "BLOCKED_REAL_VALIDATION", "synthetic_gate": validation["synthetic_gate"]})
     return run
+
+
+def load_point_refiner(checkpoint: Path, metadata_path: Path, *, device: str = "cpu") -> tuple[PointRefiner, dict]:
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    if (metadata.get("purpose") != "point_refiner_only"
+            or metadata.get("checkpoint_sha256") != _hash(checkpoint)):
+        raise ValueError("point refiner checkpoint does not match run metadata")
+    state = torch.load(checkpoint, map_location="cpu", weights_only=True)
+    if (state.get("purpose") != "point_refiner_only"
+            or state.get("seed_manifest_sha256") != metadata.get("seed_manifest_sha256")
+            or not isinstance(state.get("config"), dict)):
+        raise ValueError("invalid point refiner checkpoint provenance")
+    model = PointRefiner()
+    model.load_state_dict(state["model_state"])
+    return model.to(device).eval(), metadata

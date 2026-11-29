@@ -111,7 +111,8 @@ def serve(manifest: Path, geometry_results: Path | None, data_root: Path, port: 
     queue, assets = build_queue(manifest, geometry_results, data_root)
     digest = _sha256(manifest)
     workspace = ReviewWorkspace(workspace_path or data_root / "refinement" / "workspace" / f"{digest}.sqlite3",
-                                digest, queue)
+                                digest, queue, {sample["id"]: assets[f"image-{i}"]
+                                                for i, sample in enumerate(queue)})
     page = PAGE.replace("__QUEUE__", json.dumps(queue, ensure_ascii=False).replace("<", "\\u003c"))
     page = page.replace("__MANIFEST_SHA__", json.dumps(digest)).encode("utf-8")
 

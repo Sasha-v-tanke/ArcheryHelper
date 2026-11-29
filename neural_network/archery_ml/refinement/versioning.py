@@ -78,14 +78,17 @@ def publish_version(*, source_manifest: Path, source_snapshot: Path,
             if updated != point:
                 changes.append({"sample_id": sample.id, "operation": "MOVE_OR_ASSIGN",
                                 "annotation_id": f"original-{index}", "old": point.to_dict(),
-                                "new": updated.to_dict()})
+                                "new": updated.to_dict(),
+                                "provenance": review["correction_sources"].get(str(index), {"source": "MANUAL"})})
             points.append(updated)
         for added in review["added"]:
             point = ImagePointAnnotation(*added["point"], face_index=added["face_index"],
                                          source_label="refinement/manual")
             points.append(point)
             changes.append({"sample_id": sample.id, "operation": "ADD",
-                            "annotation_id": added["id"], "new": point.to_dict()})
+                            "annotation_id": added["id"], "new": point.to_dict(),
+                            "provenance": {"source": added.get("source", "MANUAL"),
+                                           "proposal_id": added.get("proposal_id")}})
         revised.append(replace(sample, raw_annotations=tuple(points)))
     if not any(s["review"]["review_state"] == "VERIFIED" for s in states.values()):
         raise ValueError("no complete owner reviews available for a dataset version")

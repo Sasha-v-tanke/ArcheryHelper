@@ -17,7 +17,7 @@ from neural_network.archery_ml.review_stage4 import _sha256, build_queue
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Owner-assisted raw dataset refinement")
-    parser.add_argument("command", choices=["version", "seed", "train-detector", "audit"])
+    parser.add_argument("command", choices=["version", "seed", "train-detector", "audit", "import-audit"])
     parser.add_argument("--manifest", type=Path, default=Path("data/manifests/dataset_manifest.json"))
     parser.add_argument("--snapshot", type=Path, default=Path("data/snapshots/dataset_snapshot.json"))
     parser.add_argument("--data-root", type=Path, default=Path("data"))
@@ -31,7 +31,22 @@ def main() -> None:
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--checkpoint", type=Path)
     parser.add_argument("--model-metadata", type=Path)
+    parser.add_argument("--audit-dir", type=Path)
     args = parser.parse_args()
+    if args.command == "import-audit":
+        if args.audit_dir is None or args.geometry_results is None:
+            parser.error("import-audit requires --audit-dir and --geometry-results")
+        queue, _ = build_queue(args.manifest, args.geometry_results, args.data_root)
+        workspace = ReviewWorkspace(args.workspace or args.data_root / "refinement/workspace" / f"{_sha256(args.manifest)}.sqlite3",
+            _sha256(args.manifest), queue)
+        metadata = json.loads((args.audit_dir / "metadata.json").read_text(encoding="utf-8"))
+        proposals = json.loads((args.audit_dir / "proposals.json").read_text(encoding="utf-8"))
+        if metadata.get("geometry_sha256") != _sha256(args.geometry_results):
+            raise ValueError("audit geometry differs from selected geometry")
+        result = workspace.import_proposals({"manifest_sha256": metadata["dataset_manifest_sha256"],
+            "proposals": proposals["proposals"]}, dataset_manifest_sha256=_sha256(args.manifest))
+        print(json.dumps({"imported": result}, indent=2))
+        return
     if args.command == "audit":
         if args.version is None or args.geometry_results is None or args.checkpoint is None or args.model_metadata is None:
             parser.error("audit requires --version, --geometry-results, --checkpoint and --model-metadata")
@@ -58,7 +73,7 @@ def main() -> None:
         print(json.dumps(result, indent=2, ensure_ascii=False))
         return
     queue, _ = build_queue(args.manifest, None, args.data_root)
-    workspace = ReviewWorkspace(args.workspace or args.data_root / "refinement/workspace/refinement.sqlite3",
+    workspace = ReviewWorkspace(args.workspace or args.data_root / "refinement/workspace" / f"{_sha256(args.manifest)}.sqlite3",
                                 _sha256(args.manifest), queue)
     result = publish_version(source_manifest=args.manifest, source_snapshot=args.snapshot,
         data_root=args.data_root, workspace=workspace,

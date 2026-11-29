@@ -8,9 +8,26 @@ body{font:16px system-ui;margin:18px auto;max-width:1450px;color:#202531}button,
 .pin.proposal{border-color:#d87700;border-style:dotted}.pin span{position:absolute;left:18px;top:-18px;background:#26313edb;color:white;border-radius:3px;font:bold 12px system-ui;padding:1px 3px}
 .faces{display:flex;gap:10px;flex-wrap:wrap}.faces img{width:210px;max-width:100%}.card{border:1px solid #aaa;padding:8px}
 .warning{background:#ffe5c6;padding:10px}.ok{background:#d8f4e3;padding:10px}textarea{width:100%;height:65px}fieldset{margin:9px 0;border:1px solid #bbb}fieldset label{display:block}#error{color:#a20d23;font-weight:600}
+.workflow{border:1px solid #aaa;padding:12px;margin:16px 0}.workflow label{display:inline-block;margin:4px}.workflow pre{white-space:pre-wrap;max-height:280px;overflow:auto;background:#f3f5f7;padding:8px}
 </style>
 <h1>Проверка датасета</h1>
 <p>Красные кольца показывают исходные координаты, зелёные — предложенные вами исправления. Середина кольца прозрачна. Проверка владельца не заменяет независимое ревью Stage 4.</p>
+<section class="workflow"><h2>Рабочий процесс Stage 4.5</h2>
+<p id="dashboard">Загрузка статистики…</p>
+<label>Операция <select id="jobKind">
+<option value="version">Создать версию исправлений</option><option value="seed">Создать учебную выборку</option>
+<option value="train-detector">Обучить детектор</option><option value="audit">Аудит детектора</option>
+<option value="import-audit">Импорт предложений аудита</option><option value="train-refiner">Обучить PointRefiner</option>
+<option value="refine-points">Предложения PointRefiner</option><option value="oof">Out-of-fold аудит</option>
+<option value="import-oof">Импорт out-of-fold предложений</option>
+</select></label>
+<label>Версия <select id="versionId"></select></label><label>Выборка <select id="seedId"></select></label>
+<label>Запуск <select id="runId"></select></label><label>Аудит <select id="auditId"></select></label>
+<label>Итерация <select id="iterationId"></select></label>
+<button id="startJob">Запустить</button><span id="jobMessage"></span>
+<details><summary>Запуски и отчёты</summary><pre id="jobHistory"></pre></details>
+<p>После долгой операции обновите каталог. Предложения доступны в карточке каждого снимка после импорта аудита.</p>
+<button id="refreshWorkflow">Обновить</button></section>
 <nav><button id="prev">←</button><select id="samples"></select><button id="next">→</button> <span id="progress"></span> <span id="saveStatus"></span></nav>
 <div id="error" role="alert"></div><div id="status"></div><h2 id="title"></h2>
 <div class="layout"><div><label>Масштаб <input id="zoom" type="range" min="1" max="8" step="0.1" value="1"></label>
@@ -83,6 +100,25 @@ $('face').onchange=()=>{let selected=$('point').value,value=$('face').value===''
 $('undo').onclick=()=>{if(!undo.length)return;redo.push(clone(item().review));item().review=undo.pop();render();scheduleSave()};$('redo').onclick=()=>{if(!redo.length)return;undo.push(clone(item().review));item().review=redo.pop();render();scheduleSave()};
 $('export').onclick=async()=>{try{await saving;let result=await api('export'),url=URL.createObjectURL(new Blob([JSON.stringify(result,null,2)],{type:'application/json'})),link=document.createElement('a');link.href=url;link.download='impact-refinement-audit.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}catch(e){error(e.message)}};
 $('import').onclick=()=>$('file').click();$('file').onchange=async()=>{try{await saving;await api('import',JSON.parse(await $('file').files[0].text()));state=await api('state');render()}catch(e){error(e.message)}$('file').value=''};
+function selectItems(id,items){let element=$(id),selected=element.value;element.replaceChildren(new Option('Выберите…',''));for(const value of items)element.add(new Option(value,value));if(items.includes(selected))element.value=selected}
+async function refreshWorkflow(){try{let [dashboard,catalog,jobs]=await Promise.all([api('dashboard'),api('catalog'),api('jobs')]);
+$('dashboard').textContent=`Фото: ${dashboard.photos}; исходных стрел: ${dashboard.original_impacts}; просмотрено: ${dashboard.reviewed}; подтверждено: ${dashboard.verified}; исправить: ${dashboard.needs_correction}; добавлено: ${dashboard.added}; перенесено: ${dashboard.moved}; удалено: ${dashboard.removed}; ожидают решения: ${dashboard.pending_proposals}; фото с crop: ${dashboard.canonical_crops}.`;
+selectItems('versionId',catalog.versions);selectItems('seedId',catalog.seeds);selectItems('auditId',catalog.audits);
+selectItems('iterationId',catalog.iterations);
+selectItems('runId',$('jobKind').value==='refine-points'?catalog.refiners:catalog.detectors);
+$('jobHistory').textContent=jobs.map(j=>`${j.kind} · ${j.status} · ${j.created_at}\n${JSON.stringify(j.result||j.error||j.request,null,2)}`).join('\n\n')||'Запусков пока нет';
+let active=jobs.some(j=>j.status==='QUEUED'||j.status==='RUNNING');$('startJob').disabled=active;
+$('jobMessage').textContent=active?'Операция выполняется в фоне':jobs[0]?.status==='FAILED'?'Последняя операция завершилась ошибкой':'';
+}catch(e){error(e.message)}}
+$('refreshWorkflow').onclick=refreshWorkflow;$('jobKind').onchange=refreshWorkflow;
+$('startJob').onclick=async()=>{try{await saving;let kind=$('jobKind').value,params={};
+if(['seed','audit','refine-points','oof'].includes(kind))params.version=$('versionId').value;
+if(['train-detector','train-refiner','oof'].includes(kind))params.seed=$('seedId').value;
+if(['audit','refine-points'].includes(kind))params.run=$('runId').value;
+if(kind==='import-audit')params.audit=$('auditId').value;
+if(kind==='import-oof')params.iteration=$('iterationId').value;
+let response=await api('job',{kind,params});$('jobMessage').textContent='Создана операция '+response.job_id;refreshWorkflow()}catch(e){error(e.message)}};
+setInterval(refreshWorkflow,5000);refreshWorkflow();
 document.onkeydown=e=>{if(['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName))return;if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();(e.shiftKey?$('redo'):$('undo')).click();return}if(e.key==='ArrowLeft')navigate(-1);else if(e.key==='ArrowRight')navigate(1);else if(e.key.toLowerCase()==='a')$('add').click();else if(e.key==='Delete')$('exclude').click();else if(e.key==='1')$('verify').click();else if(['2','3','4'].includes(e.key)){let issue={'2':'MISSING_IMPACT','3':'INACCURATE_POINT','4':'EXTRA_ANNOTATION'}[e.key];change(r=>{r.review_state='NEEDS_CORRECTION';if(!r.issues.includes(issue))r.issues.push(issue)});navigate(1)}else if(e.key==='5'||e.key==='6'){change(r=>r.review_state=e.key==='5'?'UNCERTAIN':'EXCLUDED');navigate(1)}else if(e.key===' '){e.preventDefault();$('showPins').click()}};
 queue.forEach((q,i)=>$('samples').add(new Option(`${i+1}: ${q.id.slice(0,50)}`,String(i))));api('state').then(result=>{state=result;render()}).catch(e=>error(e.message));
 </script></html>

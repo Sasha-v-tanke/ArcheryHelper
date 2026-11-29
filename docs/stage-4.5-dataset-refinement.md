@@ -14,7 +14,7 @@ python -m archery_ml.review_stage4 \
 
 The local page displays original images and their raw impact points. Each image has a review state, multiple issue reasons, a separate coverage state, and five explicit completeness assertions. Add, move, remove and restore points; set face ownership; undo and redo local edits; export the review; or import the former version 1/2 coordinate audit. Prior `ok` verdicts import as uncertain and require a fresh completeness check.
 
-Confirmed edits are written to `data/refinement/workspace/refinement.sqlite3`. The server checks source image and annotation hashes, manifest identity, and review revision. Another browser tab editing the same revision receives a conflict instead of silently overwriting work. The original manifest and photos are never changed by review actions.
+Confirmed edits are written to `data/refinement/workspace/<manifest-sha256>.sqlite3`. The server checks source image and annotation hashes, manifest identity, and review revision. Another browser tab editing the same revision receives a conflict instead of silently overwriting work. The original manifest and photos are never changed by review actions.
 
 After explicitly verifying at least one image, publish a new raw-label version:
 
@@ -37,6 +37,33 @@ python -m neural_network.archery_ml.refinement seed \
 
 The seed requires confirmed Stage 3 face ownership, canonical RGB crops, valid invertible homographies, raw-to-canonical round trips, and separate train/val capture groups with positive hits. It is marked `owner_review_only` and cannot be substituted for an independently reviewed Stage 4 manifest. If groups, crops or geometry are absent, the command fails with the reason and publishes nothing.
 
+Train the experimental detector, then audit eligible groups that were absent from its train and validation data:
+
+```bash
+python -m neural_network.archery_ml.refinement train-detector \
+  --seed-dir data/refinement/seeds/seed-<digest> --data-root data
+
+python -m neural_network.archery_ml.refinement audit \
+  --version data/refinement/versions/dataset-<digest> \
+  --geometry-results data/reports/<stage3-run>/geometry-results.json \
+  --checkpoint runs/refinement-detector/refinement-<run>/best_model.pt \
+  --model-metadata runs/refinement-detector/refinement-<run>/model_metadata.json \
+  --data-root data
+```
+
+Run the review site against that same version manifest and geometry results, then import the generated proposal file into its workspace:
+
+```bash
+python -m neural_network.archery_ml.refinement import-audit \
+  --manifest data/refinement/versions/dataset-<digest>/manifest.json \
+  --geometry-results data/reports/<stage3-run>/geometry-results.json \
+  --audit-dir data/refinement/audits/audit-<digest> --data-root data
+```
+
+The site lists pending suggestions and lets the owner accept, reject or adjust their coordinates. Accepting a proposal makes the photo require a new completeness review. Any intervening edit stales its pending proposals. The audit never deletes a label automatically. Model metadata and checkpoint identify this run as `refinement_only`; Stage 5 production export rejects its provenance.
+
+The current audit thresholds in the CLI are initial experimental values and need validation on real development images before interpreting metrics.
+
 ## Current limits
 
-The auxiliary detector training, automatic audit, proposal review, PointRefiner, out-of-fold iteration, and production export are not yet connected. No real model training or performance result is claimed. The current raw photo set must still be audited by a human. The Stage 4 independent review and Stage 5 release gates remain in force.
+PointRefiner, out-of-fold iteration, automated job management, and production export are not yet connected. No real model training or performance result is claimed. The current raw photo set must still be audited by a human. The Stage 4 independent review and Stage 5 release gates remain in force.

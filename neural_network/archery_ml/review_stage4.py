@@ -15,6 +15,7 @@ from PIL import Image
 
 from neural_network.archery_ml.contracts import load_manifest
 from neural_network.archery_ml.refinement.workspace import ConflictError, ReviewWorkspace
+from neural_network.archery_ml.refinement.jobs import JobManager
 
 
 def _sha256(path: Path) -> str:
@@ -113,6 +114,10 @@ def serve(manifest: Path, geometry_results: Path | None, data_root: Path, port: 
     workspace = ReviewWorkspace(workspace_path or data_root / "refinement" / "workspace" / f"{digest}.sqlite3",
                                 digest, queue, {sample["id"]: assets[f"image-{i}"]
                                                 for i, sample in enumerate(queue)})
+    from neural_network.archery_ml.refinement.workflow import LocalWorkflow
+    workflow = LocalWorkflow(manifest=manifest, geometry_results=geometry_results,
+                             data_root=data_root, workspace=workspace)
+    jobs = JobManager(workspace.path.with_name(workspace.path.stem + "-jobs.sqlite3"))
     page = PAGE.replace("__QUEUE__", json.dumps(queue, ensure_ascii=False).replace("<", "\\u003c"))
     page = page.replace("__MANIFEST_SHA__", json.dumps(digest)).encode("utf-8")
 
@@ -140,7 +145,7 @@ def serve(manifest: Path, geometry_results: Path | None, data_root: Path, port: 
                 self.send_error(403)
                 return
             path = urlsplit(self.path).path
-            if path not in ("/api/review", "/api/import", "/api/proposal"):
+            if path not in ("/api/review", "/api/import", "/api/proposal", "/api/job"):
                 self.send_error(404)
                 return
             if self.headers.get("Content-Type", "").split(";", 1)[0] != "application/json":
@@ -151,7 +156,15 @@ def serve(manifest: Path, geometry_results: Path | None, data_root: Path, port: 
                 if not 0 < length <= 2_000_000:
                     raise ValueError("invalid request size")
                 body = json.loads(self.rfile.read(length))
-                if path == "/api/review":
+                if path == "/api/job":
+                    if (not isinstance(body, dict) or set(body) != {"kind", "params"}
+                            or body["kind"] not in workflow.KINDS or not isinstance(body["params"], dict)
+                            or set(body["params"]) - {"version", "seed", "run", "audit", "iteration"}):
+                        raise ValueError("invalid job request")
+                    job_id = jobs.submit(body["kind"], body,
+                        lambda: workflow.run(body["kind"], body["params"]))
+                    result = {"job_id": job_id}
+                elif path == "/api/review":
                     if not isinstance(body, dict) or set(body) != {"sample_id", "revision", "review"}:
                         raise ValueError("invalid review request")
                     result = workspace.save(body["sample_id"], body["revision"], body["review"])
@@ -172,6 +185,31 @@ def serve(manifest: Path, geometry_results: Path | None, data_root: Path, port: 
             if not self._allowed():
                 return
             path = urlsplit(self.path).path
+            if path == "/api/jobs":
+                self._json(jobs.list())
+                return
+            if path == "/api/catalog":
+                self._json(workflow.catalog())
+                return
+            if path == "/api/dashboard":
+                try:
+                    reviews = workspace.all()
+                    states = [item["review"] for item in reviews.values()]
+                    self._json({"photos": len(queue),
+                        "original_impacts": sum(len(item["raw"]) for item in queue),
+                        "reviewed": sum(item["review_state"] != "UNREVIEWED" for item in states),
+                        "verified": sum(item["review_state"] == "VERIFIED" for item in states),
+                        "needs_correction": sum(item["review_state"] == "NEEDS_CORRECTION" for item in states),
+                        "excluded": sum(item["review_state"] == "EXCLUDED" for item in states),
+                        "moved": sum(len(item["corrections"]) for item in states),
+                        "added": sum(len(item["added"]) for item in states),
+                        "removed": sum(len(item["excluded"]) for item in states),
+                        "pending_proposals": sum(sum(p["status"] == "PENDING" for p in
+                            workspace.proposals(sample_id)) for sample_id in workspace.queue),
+                        "canonical_crops": sum(bool(item["faces"]) for item in queue)})
+                except ConflictError as exc:
+                    self._json({"error": str(exc)}, 409)
+                return
             if path == "/api/state":
                 try:
                     self._json(workspace.all())
@@ -213,7 +251,10 @@ def serve(manifest: Path, geometry_results: Path | None, data_root: Path, port: 
         print(f"Review {len(queue)} samples at {url}", flush=True)
         if open_browser:
             webbrowser.open(url)
-        server.serve_forever()
+        try:
+            server.serve_forever()
+        finally:
+            jobs.close()
 
 
 def main() -> None:

@@ -71,8 +71,24 @@ python -m neural_network.archery_ml.refinement train-refiner \
   --seed-dir data/refinement/seeds/seed-<digest> --data-root data
 ```
 
-It extracts source-image patches around synthetically displaced, owner-verified points, skips patches with a nearby competing arrow, trains a compact heatmap model, and records an explicit `BLOCKED_REAL_VALIDATION` gate. It cannot be used to apply automatic coordinate changes until independent validation demonstrates improvement.
+It extracts source-image patches around synthetically displaced, owner-verified points, skips patches with a nearby competing arrow, trains a compact heatmap model, and reports median/P90/P95 localization error, abstention, worsening and catastrophic corrections on held-out synthetic perturbations. Its real-data quality gate remains `BLOCKED_REAL_VALIDATION`.
+
+To generate human-only coordinate suggestions for unrelated source groups:
+
+```bash
+python -m neural_network.archery_ml.refinement refine-points \
+  --manifest data/refinement/versions/dataset-<digest>/manifest.json \
+  --checkpoint runs/point-refiner/point-refiner-<run>/best_model.pt \
+  --model-metadata runs/point-refiner/point-refiner-<run>/model_metadata.json \
+  --data-root data
+
+python -m neural_network.archery_ml.refinement import-audit \
+  --manifest data/refinement/versions/dataset-<digest>/manifest.json \
+  --audit-dir data/refinement/audits/point-audit-<digest> --data-root data
+```
+
+The UI requires a person to accept or edit each proposed move; its provenance remains attached to the resulting correction. No PointRefiner result is applied automatically.
 
 ## Current limits
 
-PointRefiner proposal generation, out-of-fold iteration, automated job management, browser zoom around the cursor, full end-to-end validation on real photos, and production export are not yet connected. No real model training or performance result is claimed. The current raw photo set must still be audited by a human. The Stage 4 independent review and Stage 5 release gates remain in force.
+Out-of-fold iteration, automated job management, browser zoom around the cursor, full end-to-end validation on real photos, and production export are not yet connected. No real model training or performance result is claimed. The current raw photo set must still be audited by a human. The Stage 4 independent review and Stage 5 release gates remain in force.

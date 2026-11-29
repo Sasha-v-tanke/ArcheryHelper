@@ -89,6 +89,18 @@ python -m neural_network.archery_ml.refinement import-audit \
 
 The UI requires a person to accept or edit each proposed move; its provenance remains attached to the resulting correction. No PointRefiner result is applied automatically.
 
+For already verified training photographs, use group-aware out-of-fold audit so the model that suggests a correction has not trained on that photograph or used its group to select a checkpoint:
+
+```bash
+python -m neural_network.archery_ml.refinement oof \
+  --seed-dir data/refinement/seeds/seed-<digest> \
+  --version data/refinement/versions/dataset-<digest> \
+  --geometry-results data/reports/<stage3-run>/geometry-results.json \
+  --data-root data --folds 3
+```
+
+At least three independent groups with usable positives are required. Each fold reserves a separate audit group, a validation group and training groups; exact source/crop duplicates across groups are rejected. The iteration directory is published only after all folds succeed.
+
 ## Current limits
 
-Out-of-fold iteration, automated job management, browser zoom around the cursor, full end-to-end validation on real photos, and production export are not yet connected. No real model training or performance result is claimed. The current raw photo set must still be audited by a human. The Stage 4 independent review and Stage 5 release gates remain in force.
+Automated job management, automated job management, browser zoom around the cursor, full end-to-end validation on real photos, and production export are not yet connected. No real model training or performance result is claimed. The current raw photo set must still be audited by a human. The Stage 4 independent review and Stage 5 release gates remain in force.

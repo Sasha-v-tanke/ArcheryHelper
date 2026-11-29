@@ -5,7 +5,7 @@ body{font:16px system-ui;margin:18px auto;max-width:1450px;color:#202531}button,
 .photo{position:relative;width:100%;transform-origin:0 0}.photo img{display:block;width:100%;height:auto;user-select:none}
 .pin{position:absolute;transform:translate(-50%,-50%);border:2px solid #d31b31;background:transparent;border-radius:50%;width:22px;height:22px;box-shadow:0 0 2px white;pointer-events:none}
 .pin.corrected{border-color:#169b50}.pin.added{border-color:#d87700}.pin.excluded{border-style:dashed;color:#777}
-.pin span{position:absolute;left:18px;top:-18px;background:#26313edb;color:white;border-radius:3px;font:bold 12px system-ui;padding:1px 3px}
+.pin.proposal{border-color:#d87700;border-style:dotted}.pin span{position:absolute;left:18px;top:-18px;background:#26313edb;color:white;border-radius:3px;font:bold 12px system-ui;padding:1px 3px}
 .faces{display:flex;gap:10px;flex-wrap:wrap}.faces img{width:210px;max-width:100%}.card{border:1px solid #aaa;padding:8px}
 .warning{background:#ffe5c6;padding:10px}.ok{background:#d8f4e3;padding:10px}textarea{width:100%;height:65px}fieldset{margin:9px 0;border:1px solid #bbb}fieldset label{display:block}#error{color:#a20d23;font-weight:600}
 </style>
@@ -26,6 +26,7 @@ body{font:16px system-ui;margin:18px auto;max-width:1450px;color:#202531}button,
 <button id="exclude">Удалить / вернуть</button><button id="reset">Сбросить точку</button>
 <label>Грань <select id="face"><option value="">Не назначена</option></select></label><div id="coordinates"></div>
 <button id="undo">Отменить</button><button id="redo">Повторить</button>
+<fieldset><legend>Предложения модели (требуют подтверждения)</legend><div id="proposals"></div></fieldset>
 <label>Заметки <textarea id="notes"></textarea></label><button id="save">Сохранить</button><button id="nextAfterSave">Сохранить и дальше →</button>
 </aside></div>
 <p><button id="export">Экспорт JSON</button><button id="import">Импорт прежнего аудита JSON</button><input id="file" type="file" accept="application/json" hidden></p>
@@ -33,7 +34,7 @@ body{font:16px system-ui;margin:18px auto;max-width:1450px;color:#202531}button,
 const queue=__QUEUE__, manifestSHA=__MANIFEST_SHA__, $=id=>document.getElementById(id);
 const issueNames=['MISSING_IMPACT','INACCURATE_POINT','EXTRA_ANNOTATION','DUPLICATE_ANNOTATION','WRONG_FACE','FOREIGN_TARGET','AMBIGUOUS_IMPACT','INCORRECT_GEOMETRY','BAD_IMAGE_QUALITY','INCOMPLETE_TARGET','UNSUPPORTED_TARGET','UNKNOWN'];
 const checks={all_impacts_present:'Все стрелы отмечены',no_extra_annotations:'Лишних точек нет',coordinates_accurate:'Координаты точны',no_ambiguity:'Неоднозначностей нет',all_faces_reviewed:'Все мишени просмотрены'};
-let state={}, current=0, adding=false, undo=[], redo=[], saving=Promise.resolve();
+let state={}, current=0, adding=false, undo=[], redo=[], saving=Promise.resolve(), proposals={};
 function clone(v){return JSON.parse(JSON.stringify(v))}function item(){return state[queue[current].id]}
 function error(message){$('error').textContent=message||''}function snapshot(){undo.push(clone(item().review));if(undo.length>100)undo.shift();redo=[]}
 function change(callback){snapshot();callback(item().review);render();scheduleSave()}
@@ -46,7 +47,7 @@ $('saveStatus').textContent='Сохранено';error('')}).catch(e=>{$('saveSt
 function progress(){let values=Object.values(state).map(s=>s.review);$('progress').textContent=`${values.filter(s=>s.review_state!=='UNREVIEWED').length}/${queue.length} просмотрено · ${values.filter(s=>s.review_state==='VERIFIED').length} подтверждено`}
 function pin(photo,point,label,kind){let marker=document.createElement('span');marker.className='pin '+kind;marker.style.left=100*point[0]+'%';marker.style.top=100*point[1]+'%';let badge=document.createElement('span');badge.textContent=label;marker.append(badge);photo.append(marker)}
 function draw(){let q=queue[current],s=item().review,photo=$('photo'),selected=$('point').value;photo.replaceChildren();let img=new Image();img.src=q.original_url;img.alt='Исходное фото';photo.append(img);
-if($('showPins').checked){q.raw.forEach((p,i)=>{let original=[p.x_fraction,p.y_fraction],point=s.corrections[i]||original;if(s.corrections[i])pin(photo,original,String(i+1)+' исходная','');pin(photo,point,String(i+1),s.excluded.includes(i)?'excluded':s.corrections[i]?'corrected':'')});s.added.forEach((a,i)=>pin(photo,a.point,'+'+(i+1),'added'))}
+if($('showPins').checked){q.raw.forEach((p,i)=>{let original=[p.x_fraction,p.y_fraction],point=s.corrections[i]||original;if(s.corrections[i])pin(photo,original,String(i+1)+' исходная','');pin(photo,point,String(i+1),s.excluded.includes(i)?'excluded':s.corrections[i]?'corrected':'')});s.added.forEach((a,i)=>pin(photo,a.point,'+'+(i+1),'added'));(proposals[q.id]||[]).forEach((p,i)=>{if(p.status==='PENDING'&&p.proposed_raw_fraction)pin(photo,p.proposed_raw_fraction,'М'+(i+1),'proposal')})}
 let index=Number(selected),old=q.raw[index],added=s.added.find(a=>a.id===selected);
 $('coordinates').textContent=added?`Добавлено: ${added.point.map(v=>v.toFixed(6)).join(', ')}`:old?`Исходно: ${old.x_fraction.toFixed(6)}, ${old.y_fraction.toFixed(6)}`+(s.corrections[index]?` → ${s.corrections[index].map(v=>v.toFixed(6)).join(', ')}`:''):'';
 $('exclude').disabled=!old;$('face').disabled=!(old||added);let assignment=old?s.face_assignments[index]??old.face_index:added?.face_index;$('face').value=assignment==null?'':String(assignment)}
@@ -57,7 +58,12 @@ $('face').replaceChildren(new Option('Не назначена',''));for(let i=0;
 $('reviewState').value=s.review_state;$('coverage').value=s.coverage;$('notes').value=s.notes;
 $('issues').replaceChildren();issueNames.forEach(name=>{let label=document.createElement('label'),box=document.createElement('input');box.type='checkbox';box.checked=s.issues.includes(name);box.onchange=()=>change(r=>{r.issues=box.checked?[...r.issues,name]:r.issues.filter(v=>v!==name);if(r.review_state==='VERIFIED')r.review_state='NEEDS_CORRECTION'});label.append(box,document.createTextNode(name));$('issues').append(label)});
 $('assertions').replaceChildren();Object.entries(checks).forEach(([name,title])=>{let label=document.createElement('label'),box=document.createElement('input');box.type='checkbox';box.checked=s.assertions[name];box.onchange=()=>change(r=>{r.assertions[name]=box.checked;if(r.review_state==='VERIFIED'&&!box.checked)r.review_state='UNCERTAIN'});label.append(box,document.createTextNode(title));$('assertions').append(label)});
-$('faces').replaceChildren();q.faces.forEach(f=>{let card=document.createElement('div');card.className='card';let image=new Image();image.src=f.url;image.alt='Canonical face '+f.index;card.append(document.createTextNode('Грань '+f.index),image);$('faces').append(card)});draw();progress()}
+$('faces').replaceChildren();q.faces.forEach(f=>{let card=document.createElement('div');card.className='card';let image=new Image();image.src=f.url;image.alt='Canonical face '+f.index;card.append(document.createTextNode('Грань '+f.index),image);$('faces').append(card)});draw();progress();loadProposals(q.id)}
+
+async function loadProposals(id){try{let records=await api('proposals/'+encodeURIComponent(id));proposals[id]=records;if(queue[current].id!==id)return;
+$('proposals').replaceChildren();records.forEach((p,i)=>{let row=document.createElement('div');row.className='card';row.append(document.createTextNode(`${i+1}. ${p.kind}: ${p.status} — ${p.reason||''} `));
+if(p.status==='PENDING'){for(const [title,decision] of [['Принять','ACCEPTED'],['Отклонить','REJECTED'],['Исправить координаты','EDITED']]){let button=document.createElement('button');button.textContent=title;button.onclick=async()=>{try{await saving;let edited=null;if(decision==='EDITED'){let value=prompt('Новые x, y как доли изображения через запятую',p.proposed_raw_fraction?.join(',')||'');if(value===null)return;edited=value.split(',').map(Number);if(edited.length!==2||edited.some(v=>!Number.isFinite(v)||v<0||v>1))throw Error('Нужны две координаты в диапазоне 0…1')}
+state[id]=await api('proposal',{sample_id:id,proposal_id:p.proposal_id,decision,revision:state[id].revision,edited_position:edited});undo=[];redo=[];render();error('')}catch(e){error(e.message)}};row.append(button)}}$('proposals').append(row)});draw()}catch(e){error(e.message)}}
 function navigate(delta){saving.then(()=>{current=Math.max(0,Math.min(queue.length-1,current+delta));undo=[];redo=[];render()}).catch(()=>{})}
 $('samples').onchange=()=>{let selected=Number($('samples').value);saving.then(()=>{current=selected;undo=[];redo=[];render()}).catch(()=>render())};$('prev').onclick=()=>navigate(-1);$('next').onclick=()=>navigate(1);
 $('point').onchange=draw;$('showPins').onchange=draw;$('zoom').oninput=()=>{$('photo').style.width=Number($('zoom').value)*100+'%'};

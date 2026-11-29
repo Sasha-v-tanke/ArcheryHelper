@@ -73,13 +73,18 @@ def validate_review(value: Any, sample: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("invalid added points")
     ids = set()
     for item in added:
-        if not isinstance(item, dict) or set(item) != {"id", "point", "face_index"}:
+        if (not isinstance(item, dict)
+                or set(item) not in ({"id", "point", "face_index"},
+                                    {"id", "point", "face_index", "source", "proposal_id"})):
             raise ValueError("invalid added annotation")
-        if not isinstance(item["id"], str) or len(item["id"]) > 100 or not item["id"].startswith("manual-"):
+        if not isinstance(item["id"], str) or len(item["id"]) > 100 or not item["id"].startswith(("manual-", "proposal-")):
             raise ValueError("invalid annotation ID")
         if item["id"] in ids:
             raise ValueError("duplicate annotation ID")
         ids.add(item["id"])
+        if item["id"].startswith("proposal-") and (item.get("source") != "DETECTOR_PROPOSAL"
+                or item.get("proposal_id") != item["id"][len("proposal-"):]):
+            raise ValueError("model annotation provenance is required")
         item["point"] = _point(item["point"])
         _face(item["face_index"], sample)
     excluded = review["excluded"]
@@ -121,6 +126,10 @@ class ReviewWorkspace:
                 sample_id TEXT PRIMARY KEY, manifest_sha TEXT NOT NULL,
                 original_sha TEXT NOT NULL, annotation_sha TEXT NOT NULL,
                 revision INTEGER NOT NULL, data TEXT NOT NULL, updated_at TEXT NOT NULL
+            )""")
+            db.execute("""CREATE TABLE IF NOT EXISTS proposals (
+                proposal_id TEXT PRIMARY KEY, sample_id TEXT NOT NULL, status TEXT NOT NULL,
+                review_revision INTEGER NOT NULL, payload TEXT NOT NULL, decided_at TEXT
             )""")
             db.execute("""CREATE TABLE IF NOT EXISTS history (
                 sample_id TEXT NOT NULL, revision INTEGER NOT NULL, data TEXT NOT NULL,
@@ -224,6 +233,119 @@ class ReviewWorkspace:
                             sample["raw_annotations_sha256"], 1, payload, now))
                 db.execute("INSERT INTO history VALUES (?, ?, ?, ?)", (sample_id, 1, payload, now))
         return len(updates)
+
+
+    def import_proposals(self, document: Any, *, dataset_manifest_sha256: str) -> int:
+        if (not isinstance(document, dict) or document.get("manifest_sha256") != dataset_manifest_sha256
+                or document["manifest_sha256"] != self.manifest_sha256
+                or not isinstance(document.get("proposals"), list)):
+            raise ValueError("audit proposals belong to another dataset version")
+        accepted = []
+        for proposal in document["proposals"]:
+            if not isinstance(proposal, dict) or proposal.get("status") != "PENDING":
+                raise ValueError("only pending proposals may be imported")
+            sample = self.queue.get(proposal.get("sample_id"))
+            if not sample or proposal.get("original_sha256") != sample["original_sha256"] or (
+                    proposal.get("base_annotation_sha256") != sample["raw_annotations_sha256"]):
+                raise ConflictError("proposal source image or annotations changed")
+            if (proposal.get("geometry_sha256") != sample["geometry_sha256"]
+                    or proposal.get("annotation_revision") != self.manifest_sha256):
+                raise ConflictError("proposal geometry or manifest is stale")
+            if (not isinstance(proposal.get("proposal_id"), str) or len(proposal["proposal_id"]) != 64
+                    or proposal.get("kind") not in {"ADD_IMPACT", "MOVE_IMPACT", "REVIEW_EXTRA_IMPACT", "AMBIGUOUS_MATCH"}):
+                raise ValueError("invalid proposal identity or kind")
+            position = proposal.get("proposed_raw_fraction")
+            if position is not None:
+                _point(position)
+            accepted.append(proposal)
+        if len({p["proposal_id"] for p in accepted}) != len(accepted):
+            raise ValueError("duplicate proposal IDs")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            for proposal in accepted:
+                existing = db.execute("SELECT payload FROM proposals WHERE proposal_id=?",
+                                      (proposal["proposal_id"],)).fetchone()
+                payload = json.dumps(proposal, sort_keys=True, allow_nan=False)
+                if existing and existing[0] != payload:
+                    raise ConflictError("proposal ID reused with different content")
+                if existing:
+                    continue
+                row = db.execute("SELECT revision FROM reviews WHERE sample_id=?",
+                                 (proposal["sample_id"],)).fetchone()
+                db.execute("INSERT INTO proposals VALUES (?, ?, 'PENDING', ?, ?, NULL)",
+                    (proposal["proposal_id"], proposal["sample_id"], row[0] if row else 0, payload))
+        return len(accepted)
+
+    def proposals(self, sample_id: str) -> list[dict[str, Any]]:
+        if sample_id not in self.queue:
+            raise ValueError("unknown sample ID")
+        with self._connect() as db:
+            rows = db.execute("SELECT payload, status, review_revision FROM proposals WHERE sample_id=?",
+                              (sample_id,)).fetchall()
+        current = self.get(sample_id)["revision"]
+        return [{**json.loads(payload), "status": "STALE" if status == "PENDING" and
+                 revision != current else status} for payload, status, revision in rows]
+
+    def decide_proposal(self, sample_id: str, proposal_id: str, decision: str,
+                        revision: int, edited_position: list[float] | None = None) -> dict[str, Any]:
+        if decision not in ("ACCEPTED", "REJECTED", "EDITED"):
+            raise ValueError("unsupported proposal decision")
+        if edited_position is not None:
+            edited_position = _point(edited_position)
+        if decision == "EDITED" and edited_position is None:
+            raise ValueError("edited proposal requires a position")
+        if sample_id not in self.queue or type(revision) is not int:
+            raise ValueError("invalid sample or revision")
+        now = datetime.now(timezone.utc).isoformat()
+        sample = self.queue[sample_id]
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT status, review_revision, payload FROM proposals "
+                             "WHERE sample_id=? AND proposal_id=?", (sample_id, proposal_id)).fetchone()
+            if row is None or row[0] != "PENDING":
+                raise ConflictError("proposal is not pending")
+            source = db.execute("SELECT manifest_sha, original_sha, annotation_sha, revision, data "
+                                "FROM reviews WHERE sample_id=?", (sample_id,)).fetchone()
+            current = source[3] if source else 0
+            if current != revision or row[1] != revision:
+                raise ConflictError("proposal is stale after an annotation edit")
+            if source and source[:3] != (self.manifest_sha256, sample["original_sha256"],
+                                         sample["raw_annotations_sha256"]):
+                raise ConflictError("proposal source data changed")
+            proposal = json.loads(row[2])
+            if decision != "REJECTED":
+                review = json.loads(source[4]) if source else _blank()
+                kind = proposal["kind"]
+                if kind not in ("ADD_IMPACT", "MOVE_IMPACT"):
+                    raise ValueError("ambiguous or extra annotations require manual editing")
+                position = edited_position or proposal.get("proposed_raw_fraction")
+                if position is None:
+                    raise ValueError("proposal has no valid raw position")
+                position = _point(position)
+                if kind == "ADD_IMPACT":
+                    review["added"].append({"id": "proposal-" + proposal_id, "point": position,
+                        "face_index": proposal["face_index"], "source": "DETECTOR_PROPOSAL",
+                        "proposal_id": proposal_id})
+                else:
+                    index = proposal["annotation_index"]
+                    if type(index) is not int or not 0 <= index < len(sample["raw"]):
+                        raise ValueError("invalid proposal annotation index")
+                    review["corrections"][str(index)] = position
+                review["review_state"] = "NEEDS_CORRECTION"
+                review["coverage"] = "PARTIAL"
+                review["assertions"] = {name: False for name in ASSERTIONS}
+                review = validate_review(review, sample)
+                payload = json.dumps(review, sort_keys=True, allow_nan=False)
+                db.execute("""INSERT INTO reviews VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(sample_id) DO UPDATE SET revision=excluded.revision,
+                    data=excluded.data, updated_at=excluded.updated_at""",
+                    (sample_id, self.manifest_sha256, sample["original_sha256"],
+                     sample["raw_annotations_sha256"], revision + 1, payload, now))
+                db.execute("INSERT INTO history VALUES (?, ?, ?, ?)",
+                           (sample_id, revision + 1, payload, now))
+            db.execute("UPDATE proposals SET status=?, decided_at=? WHERE proposal_id=?",
+                       (decision, now, proposal_id))
+        return self.get(sample_id)
 
     def export(self) -> dict[str, Any]:
         return {"schema_version": 3, "manifest_sha256": self.manifest_sha256,

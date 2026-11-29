@@ -371,6 +371,19 @@ class ReviewWorkspace:
                      sample["raw_annotations_sha256"], revision + 1, payload, now))
                 db.execute("INSERT INTO history VALUES (?, ?, ?, ?)",
                            (sample_id, revision + 1, payload, now))
+                # A decision changes the review revision. Keep independent pending
+                # suggestions on this same photo actionable, while suggestions for
+                # the edited original annotation remain stale.
+                pending = db.execute("SELECT proposal_id, payload FROM proposals WHERE sample_id=? "
+                    "AND status='PENDING' AND review_revision=? AND proposal_id<>?",
+                    (sample_id, revision, proposal_id)).fetchall()
+                for other_id, other_payload in pending:
+                    other = json.loads(other_payload)
+                    if (kind == "MOVE_IMPACT" and other.get("annotation_index") ==
+                            proposal.get("annotation_index")):
+                        continue
+                    db.execute("UPDATE proposals SET review_revision=? WHERE proposal_id=?",
+                               (revision + 1, other_id))
             db.execute("UPDATE proposals SET status=?, decided_at=? WHERE proposal_id=?",
                        (decision, now, proposal_id))
         return self.get(sample_id)

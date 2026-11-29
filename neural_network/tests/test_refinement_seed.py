@@ -10,6 +10,8 @@ from PIL import Image
 
 from neural_network.archery_ml.contracts import DatasetSample, ImagePointAnnotation, load_manifest, save_manifest
 from neural_network.archery_ml.refinement.seed import build_seed
+from neural_network.archery_ml.impact_dataset import CanonicalImpactDataset
+from neural_network.archery_ml.data.view import DatasetView
 from neural_network.archery_ml.refinement.versioning import publish_version
 from neural_network.archery_ml.refinement.workspace import ReviewWorkspace, _blank
 from neural_network.archery_ml.review_stage4 import build_queue
@@ -63,6 +65,14 @@ class SeedTest(unittest.TestCase):
                 self.assertNotIn("stage4_review", sample.capture_metadata)
                 face = sample.capture_metadata["refinement_faces"][0]
                 self.assertTrue(((Path(seed["path"]) / face["image_path"]).resolve()).is_file())
+            seed_manifest = Path(seed["path"]) / "manifest.json"
+            dataset = CanonicalImpactDataset(DatasetView.load(seed_manifest).select(splits=["train"]),
+                manifest_dir=seed_manifest.parent, data_root=root, review_policy="refinement")
+            self.assertEqual(1, len(dataset))
+            self.assertEqual("sample-0", dataset[0]["sample_id"])
+            with self.assertRaises(ValueError):
+                CanonicalImpactDataset(DatasetView.load(seed_manifest).select(splits=["train"]),
+                    manifest_dir=seed_manifest.parent)
             with self.assertRaises(FileExistsError):
                 build_seed(version=Path(version["path"]), geometry_results=geometry_path,
                            data_root=root, seeds_root=root / "seeds")

@@ -59,6 +59,16 @@ class ProposalTest(unittest.TestCase):
         result = self.workspace.decide_proposal("s", another["proposal_id"], "ACCEPTED", 1)
         self.assertEqual(2, len(result["review"]["added"]))
 
+    def test_point_refiner_can_import_without_geometry_into_geometry_review(self):
+        proposal = {**self.proposal, "proposal_id": "c" * 64,
+                    "source": "POINT_REFINER_PROPOSAL", "geometry_sha256": None,
+                    "kind": "MOVE_IMPACT", "annotation_index": 0}
+        self.workspace.import_proposals({"manifest_sha256": "manifest",
+            "proposals": [proposal]}, dataset_manifest_sha256="manifest")
+        result = self.workspace.decide_proposal("s", proposal["proposal_id"], "ACCEPTED", 0)
+        self.assertEqual("POINT_REFINER_PROPOSAL",
+                         result["review"]["correction_sources"]["0"]["source"])
+
 
 if __name__ == "__main__":
     unittest.main()

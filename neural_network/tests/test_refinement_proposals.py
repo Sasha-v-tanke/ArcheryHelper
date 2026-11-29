@@ -49,6 +49,16 @@ class ProposalTest(unittest.TestCase):
         self.assertEqual(0, self.workspace.get("s")["revision"])
         self.assertEqual("REJECTED", self.workspace.proposals("s")[0]["status"])
 
+    def test_decisions_keep_independent_suggestions_actionable(self):
+        another = {**self.proposal, "proposal_id": "b" * 64,
+                   "proposed_raw_fraction": [0.7, 0.8]}
+        self.workspace.import_proposals({"manifest_sha256": "manifest",
+            "proposals": [self.proposal, another]}, dataset_manifest_sha256="manifest")
+        self.workspace.decide_proposal("s", self.proposal["proposal_id"], "ACCEPTED", 0)
+        self.assertEqual("PENDING", self.workspace.proposals("s")[1]["status"])
+        result = self.workspace.decide_proposal("s", another["proposal_id"], "ACCEPTED", 1)
+        self.assertEqual(2, len(result["review"]["added"]))
+
 
 if __name__ == "__main__":
     unittest.main()

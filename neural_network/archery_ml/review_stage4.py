@@ -110,7 +110,7 @@ def serve(manifest: Path, geometry_results: Path | None, data_root: Path, port: 
           open_browser: bool = False, workspace_path: Path | None = None) -> None:
     queue, assets = build_queue(manifest, geometry_results, data_root)
     digest = _sha256(manifest)
-    workspace = ReviewWorkspace(workspace_path or data_root / "refinement" / "workspace" / "refinement.sqlite3",
+    workspace = ReviewWorkspace(workspace_path or data_root / "refinement" / "workspace" / f"{digest}.sqlite3",
                                 digest, queue)
     page = PAGE.replace("__QUEUE__", json.dumps(queue, ensure_ascii=False).replace("<", "\\u003c"))
     page = page.replace("__MANIFEST_SHA__", json.dumps(digest)).encode("utf-8")
@@ -139,7 +139,7 @@ def serve(manifest: Path, geometry_results: Path | None, data_root: Path, port: 
                 self.send_error(403)
                 return
             path = urlsplit(self.path).path
-            if path not in ("/api/review", "/api/import"):
+            if path not in ("/api/review", "/api/import", "/api/proposal"):
                 self.send_error(404)
                 return
             if self.headers.get("Content-Type", "").split(";", 1)[0] != "application/json":
@@ -154,6 +154,11 @@ def serve(manifest: Path, geometry_results: Path | None, data_root: Path, port: 
                     if not isinstance(body, dict) or set(body) != {"sample_id", "revision", "review"}:
                         raise ValueError("invalid review request")
                     result = workspace.save(body["sample_id"], body["revision"], body["review"])
+                elif path == "/api/proposal":
+                    if not isinstance(body, dict) or set(body) != {"sample_id", "proposal_id", "decision", "revision", "edited_position"}:
+                        raise ValueError("invalid proposal decision")
+                    result = workspace.decide_proposal(body["sample_id"], body["proposal_id"],
+                        body["decision"], body["revision"], body["edited_position"])
                 else:
                     result = {"imported": workspace.import_legacy(body)}
                 self._json(result)
@@ -171,6 +176,12 @@ def serve(manifest: Path, geometry_results: Path | None, data_root: Path, port: 
                     self._json(workspace.all())
                 except ConflictError as exc:
                     self._json({"error": str(exc)}, 409)
+                return
+            if path.startswith("/api/proposals/"):
+                try:
+                    self._json(workspace.proposals(path[len("/api/proposals/"):]))
+                except ValueError as exc:
+                    self._json({"error": str(exc)}, 400)
                 return
             if path == "/api/export":
                 try:

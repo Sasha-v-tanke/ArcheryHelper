@@ -24,7 +24,8 @@ from neural_network.archery_ml.prepare import CANONICAL_CENTER_PX, CANONICAL_RAD
 
 def audit(*, version: Path, geometry_results: Path, checkpoint: Path,
           model_metadata: Path, data_root: Path, audits_root: Path,
-          thresholds: MatchThresholds, device: str = "cpu") -> dict:
+          thresholds: MatchThresholds, device: str = "cpu",
+          allowed_groups: set[str] | None = None) -> dict:
     root = data_root.resolve()
     version, geometry_results = version.resolve(), geometry_results.resolve()
     if not version.is_relative_to(root) or not geometry_results.is_relative_to(root):
@@ -44,7 +45,8 @@ def audit(*, version: Path, geometry_results: Path, checkpoint: Path,
     samples = load_manifest(manifest)
     identity = hashlib.sha256(json.dumps({"version": _hash(manifest),
         "geometry": _hash(geometry_results), "model": _hash(checkpoint),
-        "thresholds": vars(thresholds)}, sort_keys=True).encode()).hexdigest()[:20]
+        "thresholds": vars(thresholds), "allowed_groups": sorted(allowed_groups) if allowed_groups else None},
+        sort_keys=True).encode()).hexdigest()[:20]
     audit_id = "audit-" + identity
     audits_root = audits_root.resolve()
     if not audits_root.is_relative_to(root):
@@ -60,6 +62,8 @@ def audit(*, version: Path, geometry_results: Path, checkpoint: Path,
         if sample.split in ("test", "mobile_real_test"):
             continue
         group = f"{sample.source_id}:{sample.group_id}"
+        if allowed_groups is not None and group not in allowed_groups:
+            continue
         if group in trained_groups:
             blocked[sample.id] = "source group used in training or checkpoint selection"
             continue
@@ -131,7 +135,9 @@ def audit(*, version: Path, geometry_results: Path, checkpoint: Path,
         _json(staging / "metadata.json", {"audit_id": audit_id, "dataset_manifest_sha256": _hash(manifest),
             "geometry_sha256": _hash(geometry_results), "model_sha256": _hash(checkpoint),
             "model_run_id": model_metadata.parent.name, "thresholds": vars(thresholds),
-            "training_groups_excluded": sorted(trained_groups), "purpose": "refinement_only"})
+            "training_groups_excluded": sorted(trained_groups),
+            "allowed_groups": sorted(allowed_groups) if allowed_groups else None,
+            "purpose": "refinement_only"})
         _json(staging / "predictions.json", {"predictions": predictions})
         _json(staging / "proposals.json", {"proposals": proposals})
         _json(staging / "report.json", {"faces_processed": len(predictions),

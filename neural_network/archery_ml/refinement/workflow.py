@@ -73,11 +73,14 @@ class LocalWorkflow:
                          for fold in summary["folds"]]
             else:
                 paths = [self._chosen(audits, params.get("audit"))]
-            count = 0
+            proposals = []
             for path in paths:
-                if not path.is_dir():
+                if not path.is_dir() or not path.resolve().is_relative_to(self.root):
                     raise ValueError("selected audit is incomplete")
-                count += self._import_audit(path)
+                proposals.extend(self._read_audit(path))
+            count = self.workspace.import_proposals({
+                "manifest_sha256": self.workspace.manifest_sha256,
+                "proposals": proposals}, dataset_manifest_sha256=self.workspace.manifest_sha256)
             return {"imported": count}
         if kind in ("seed", "audit", "oof"):
             if self.geometry_results is None:
@@ -117,16 +120,15 @@ class LocalWorkflow:
                 data_root=self.root, audits_root=audits)
         raise AssertionError("workflow kind was not handled")
 
-    def _import_audit(self, path: Path) -> int:
+    def _read_audit(self, path: Path) -> list[dict]:
         meta = json.loads((path / "metadata.json").read_text(encoding="utf-8"))
         document = json.loads((path / "proposals.json").read_text(encoding="utf-8"))
         expected_geometry = meta.get("geometry_sha256")
         current_geometry = _hash(self.geometry_results) if self.geometry_results else None
         if expected_geometry is not None and expected_geometry != current_geometry:
             raise ValueError("audit geometry differs from selected geometry")
+        if meta.get("dataset_manifest_sha256") != self.workspace.manifest_sha256:
+            raise ValueError("audit belongs to another dataset version")
         if any(p.get("model_sha256") != meta.get("model_sha256") for p in document["proposals"]):
             raise ValueError("audit proposal model identity mismatch")
-        return self.workspace.import_proposals({
-            "manifest_sha256": meta["dataset_manifest_sha256"],
-            "proposals": document["proposals"]},
-            dataset_manifest_sha256=self.workspace.manifest_sha256)
+        return document["proposals"]

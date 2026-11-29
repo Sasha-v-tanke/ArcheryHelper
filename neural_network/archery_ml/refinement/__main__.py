@@ -13,13 +13,14 @@ from neural_network.archery_ml.refinement.audit import audit
 from neural_network.archery_ml.refinement.matcher import MatchThresholds
 from neural_network.archery_ml.refinement.point_refiner import train_point_refiner
 from neural_network.archery_ml.refinement.point_proposals import propose_refinements
+from neural_network.archery_ml.refinement.oof import run_oof
 from neural_network.archery_ml.refinement.workspace import ReviewWorkspace
 from neural_network.archery_ml.review_stage4 import _sha256, build_queue
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Owner-assisted raw dataset refinement")
-    parser.add_argument("command", choices=["version", "seed", "train-detector", "audit", "import-audit", "train-refiner", "refine-points"])
+    parser.add_argument("command", choices=["version", "seed", "train-detector", "audit", "import-audit", "train-refiner", "refine-points", "oof"])
     parser.add_argument("--manifest", type=Path, default=Path("data/manifests/dataset_manifest.json"))
     parser.add_argument("--snapshot", type=Path, default=Path("data/snapshots/dataset_snapshot.json"))
     parser.add_argument("--data-root", type=Path, default=Path("data"))
@@ -34,7 +35,18 @@ def main() -> None:
     parser.add_argument("--checkpoint", type=Path)
     parser.add_argument("--model-metadata", type=Path)
     parser.add_argument("--audit-dir", type=Path)
+    parser.add_argument("--folds", type=int, default=3)
     args = parser.parse_args()
+    if args.command == "oof":
+        if args.seed_dir is None or args.version is None or args.geometry_results is None:
+            parser.error("oof requires --seed-dir, --version and --geometry-results")
+        result = run_oof(seed_dir=args.seed_dir, version=args.version,
+            geometry_results=args.geometry_results, config_path=args.config,
+            data_root=args.data_root,
+            iterations_root=args.output_root or args.data_root / "refinement/iterations",
+            fold_count=args.folds, device=args.device)
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+        return
     if args.command == "refine-points":
         if args.checkpoint is None or args.model_metadata is None:
             parser.error("refine-points requires --checkpoint and --model-metadata")

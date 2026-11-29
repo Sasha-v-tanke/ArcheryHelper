@@ -114,14 +114,18 @@ def publish_version(*, source_manifest: Path, source_snapshot: Path,
             "review_revisions": revision_bindings, "version_id": version_id}
         _json(staging / "snapshot.json", derived)
         _json(staging / "changes.json", {"changes": changes})
+        _json(staging / "reviews.json", {"manifest_sha256": source_sha,
+            "results": workspace.export()["results"]})
         summary = {"verified": sum(s["review"]["review_state"] == "VERIFIED" for s in states.values()),
                    "unverified": sum(s["review"]["review_state"] != "VERIFIED" for s in states.values()),
                    "accepted_changes": len(changes)}
         _json(staging / "review_summary.json", summary)
         _json(staging / "metadata.json", {"version_id": version_id, "parent_version": parent_version,
             "created_at": datetime.now(timezone.utc).isoformat(), "manifest_sha256": _hash(output_manifest),
-            "snapshot_sha256": _hash(staging / "snapshot.json"), "source_manifest_sha256": source_sha,
-            "owner_review_only": True})
+            "snapshot_sha256": _hash(staging / "snapshot.json"),
+            "reviews_sha256": _hash(staging / "reviews.json"),
+            "changes_sha256": _hash(staging / "changes.json"),
+            "source_manifest_sha256": source_sha, "owner_review_only": True})
         publish_directory(staging, destination)
     finally:
         if staging.exists():

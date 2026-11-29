@@ -119,6 +119,7 @@ def audit(*, version: Path, geometry_results: Path, checkpoint: Path,
                         proposal["proposed_raw_fraction"] = position
                 proposal.update({"sample_id": sample.id, "original_sha256": entry["original_sha256"],
                     "base_annotation_sha256": entry["raw_annotations_sha256"],
+                    "annotation_revision": _hash(manifest),
                     "model_run_id": model_metadata.parent.name, "model_sha256": _hash(checkpoint),
                     "geometry_revision": geometry["artifact_revision"],
                     "geometry_sha256": _hash(geometry_results)})

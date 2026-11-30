@@ -244,7 +244,9 @@ def serve(manifest: Path, geometry_results: Path | None, data_root: Path, port: 
             self.send_header("Content-Length", str(len(content)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Content-Security-Policy", "default-src 'none'; img-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'")
+            self.send_header("Content-Security-Policy",
+                             "default-src 'none'; img-src 'self'; connect-src 'self'; "
+                             "script-src 'unsafe-inline'; style-src 'unsafe-inline'")
             self.end_headers()
             self.wfile.write(content)
 

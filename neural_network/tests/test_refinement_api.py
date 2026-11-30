@@ -52,8 +52,14 @@ class ReviewApiTest(unittest.TestCase):
 
             process, base = start()
             try:
-                page = urlopen(base + "/", timeout=3).read().decode("utf-8")
+                with urlopen(base + "/", timeout=3) as response:
+                    self.assertIn("connect-src 'self'",
+                                  response.headers["Content-Security-Policy"])
+                    page = response.read().decode("utf-8")
                 self.assertIn("Подтвердить корректность", page)
+                with urlopen(base + "/asset/image-0", timeout=3) as response:
+                    self.assertEqual("image/png", response.headers["Content-Type"])
+                    self.assertEqual(photo.read_bytes(), response.read())
                 self.assertEqual(0, get(base, "/api/state")["sample"]["revision"])
                 review = _blank()
                 review["review_state"] = "NEEDS_CORRECTION"

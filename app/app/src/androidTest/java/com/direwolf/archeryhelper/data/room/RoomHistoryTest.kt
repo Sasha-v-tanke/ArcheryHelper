@@ -42,11 +42,11 @@ class RoomHistoryTest {
     fun schemaV1HistorySurvivesReopen() = runBlocking {
         createV1Fixture()
 
-        openDatabase().use { database ->
+        withDatabase { database ->
             assertFixture(database)
         }
 
-        openDatabase().use { database ->
+        withDatabase { database ->
             assertFixture(database)
         }
     }
@@ -97,7 +97,7 @@ class RoomHistoryTest {
             )
         )
 
-        openDatabase().use { database ->
+        withDatabase { database ->
             val repository = RoomArcheryRepository(database.archeryDao())
             SharedPrefsMigration.migrate(prefs, repository)
             assertEquals(expected, snapshot(database))
@@ -105,7 +105,7 @@ class RoomHistoryTest {
             assertEquals(11, prefs.getInt("distance_1_series_1_shot_1_result", -1))
         }
 
-        openDatabase().use { database ->
+        withDatabase { database ->
             val repository = RoomArcheryRepository(database.archeryDao())
             assertEquals(expected, snapshot(database))
             SharedPrefsMigration.migrate(prefs, repository)
@@ -133,7 +133,7 @@ class RoomHistoryTest {
     fun failedShotBatchLeavesNoPartialRowsAfterReopen() = runBlocking {
         createV1Fixture()
 
-        openDatabase().use { database ->
+        withDatabase { database ->
             val dao = database.archeryDao()
             try {
                 dao.insertShots(
@@ -149,13 +149,18 @@ class RoomHistoryTest {
             }
         }
 
-        openDatabase().use { database ->
+        withDatabase { database ->
             assertFixture(database)
         }
     }
 
-    private fun openDatabase(): ArcheryDatabase {
-        return Room.databaseBuilder(context, ArcheryDatabase::class.java, DATABASE_NAME).build()
+    private suspend fun withDatabase(block: suspend (ArcheryDatabase) -> Unit) {
+        val database = Room.databaseBuilder(context, ArcheryDatabase::class.java, DATABASE_NAME).build()
+        try {
+            block(database)
+        } finally {
+            database.close()
+        }
     }
 
     private fun createV1Fixture() {

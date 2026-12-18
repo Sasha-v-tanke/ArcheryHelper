@@ -1,5 +1,6 @@
 """Exercise the owner review desk in Chromium with generated image data."""
 
+import hashlib
 import json
 import re
 import sqlite3
@@ -17,6 +18,10 @@ from playwright.sync_api import expect, sync_playwright
 from neural_network.archery_ml.contracts import (
     DatasetSample, ImagePointAnnotation, save_manifest,
 )
+
+
+from neural_network.archery_ml.refinement.workspace import ReviewWorkspace
+from neural_network.archery_ml.review_stage4 import build_queue
 
 
 @contextmanager
@@ -88,6 +93,80 @@ def _download_export(page) -> bytes:
 
 
 class ReviewBrowserTest(unittest.TestCase):
+    def test_accepted_add_impact_remains_editable_with_provenance(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            photo = root / "photo.png"
+            Image.new("RGB", (160, 80), "red").save(photo)
+            manifest = root / "manifest.json"
+            save_manifest(manifest, [DatasetSample("sample", photo, None,
+                raw_annotations=(ImagePointAnnotation(.2, .3),))])
+            digest = hashlib.sha256(manifest.read_bytes()).hexdigest()
+            queue, _ = build_queue(manifest, None, root)
+            sample = queue[0]
+            proposal_id = "a" * 64
+            added_id = "proposal-" + proposal_id
+            workspace = ReviewWorkspace(root / "reviews.sqlite3", digest, queue)
+            workspace.import_proposals({"manifest_sha256": digest, "proposals": [{
+                "proposal_id": proposal_id, "sample_id": "sample", "status": "PENDING",
+                "kind": "ADD_IMPACT", "source": "DETECTOR_PROPOSAL",
+                "original_sha256": sample["original_sha256"],
+                "base_annotation_sha256": sample["raw_annotations_sha256"],
+                "geometry_sha256": None, "annotation_revision": digest,
+                "proposed_raw_fraction": [.6, .4], "face_index": None,
+            }]}, dataset_manifest_sha256=digest)
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch()
+                try:
+                    with _review_server(root, manifest) as base:
+                        page = _open_review(browser, base)
+                        with page.expect_response(lambda r: r.url.endswith("/api/proposal")
+                                                  and r.request.method == "POST") as pending:
+                            page.locator("#proposals").get_by_role("button", name="Принять",
+                                                                  exact=True).click()
+                        self.assertEqual(200, pending.value.status)
+                        page.locator("#point").select_option(added_id)
+                        moved = _click_point(page, .7, .5)
+                        self.assertEqual(2, moved["revision"])
+                        with page.expect_response(lambda r: r.url.endswith("/api/review")
+                                                  and r.request.method == "POST") as pending:
+                            page.locator("#face").select_option("0")
+                        self.assertEqual(200, pending.value.status)
+                        expect(page.locator("#saveStatus")).to_have_text("Сохранено")
+                        page.locator("#face").blur()
+                        with page.expect_response(lambda r: r.url.endswith("/api/review")
+                                                  and r.request.method == "POST") as pending:
+                            page.keyboard.press("Shift+ArrowRight")
+                        self.assertEqual(200, pending.value.status)
+                        expect(page.locator("#saveStatus")).to_have_text("Сохранено")
+                        saved = pending.value.json()
+                        self.assertEqual(4, saved["revision"])
+                        added = saved["review"]["added"][0]
+                        self.assertEqual(added_id, added["id"])
+                        self.assertEqual(proposal_id, added["proposal_id"])
+                        self.assertEqual("DETECTOR_PROPOSAL", added["source"])
+                        self.assertEqual(0, added["face_index"])
+                        self.assertAlmostEqual(moved["review"]["added"][0]["point"][0] + 1/160,
+                                               added["point"][0])
+                        self.assertAlmostEqual(.5, added["point"][1], delta=.01)
+                        self.assertEqual({}, saved["review"]["corrections"])
+                        page.close()
+                    with _review_server(root, manifest) as base:
+                        page = _open_review(browser, base)
+                        page.locator("#point").select_option(added_id)
+                        expect(page.locator("#face")).to_have_value("0")
+                        self.assertEqual(saved, page.request.get(base + "api/state").json()["sample"])
+                        expect(page.locator("#proposals")).to_contain_text("ACCEPTED")
+                        with page.expect_response(lambda r: r.url.endswith("/api/review")
+                                                  and r.request.method == "POST") as pending:
+                            page.locator("#reset").click()
+                        self.assertEqual(200, pending.value.status)
+                        self.assertEqual([], pending.value.json()["review"]["added"])
+                        self.assertEqual({}, pending.value.json()["review"]["corrections"])
+                        page.close()
+                finally:
+                    browser.close()
+
     def test_unsupported_exif_is_read_only(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

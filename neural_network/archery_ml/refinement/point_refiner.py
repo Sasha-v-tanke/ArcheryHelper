@@ -68,7 +68,7 @@ class PointRefiner(nn.Module):
 class PatchDataset(Dataset):
     def __init__(self, seed_manifest: Path, split: str, *, size: int = 96,
                  span_fraction: float = 0.12, jitter_fraction: float = 0.02,
-                 repetitions: int = 8, random_seed: int = 42):
+                 repetitions: int = 8, random_seed: int = 42) -> None:
         if split not in ("train", "val") or repetitions < 1 or not 0 <= jitter_fraction < span_fraction / 3:
             raise ValueError("invalid patch split or jitter")
         self.size, self.span_fraction, self.jitter_fraction = size, span_fraction, jitter_fraction

@@ -154,6 +154,52 @@ class RoomHistoryTest {
         }
     }
 
+    @Test
+    fun failedRepositorySeriesLeavesHistoryUnchanged() = runBlocking {
+        createV1Fixture()
+        val shots = listOf(Shot(1, 8, 0.25f, 0f), Shot(2, 7))
+
+        withDatabase { database ->
+            assertFixture(database)
+            database.openHelper.writableDatabase.execSQL(
+                """
+                CREATE TRIGGER reject_second_shot BEFORE INSERT ON shots
+                WHEN NEW.number = 2 AND EXISTS (
+                    SELECT 1 FROM shots WHERE seriesId = NEW.seriesId AND number = 1
+                )
+                BEGIN SELECT RAISE(ABORT, 'synthetic second shot failure'); END
+                """.trimIndent()
+            )
+            val repository = RoomArcheryRepository(database.archeryDao())
+            try {
+                repository.addSeries(3, 3, shots)
+                fail("Second shot must fail")
+            } catch (expected: SQLiteConstraintException) {
+                assertTrue(expected.message.orEmpty().contains("synthetic second shot failure"))
+            }
+        }
+
+        withDatabase { database ->
+            assertEquals("Partial series persisted after failed addSeries", expectedFixture, snapshot(database))
+            assertFixture(database)
+            database.openHelper.writableDatabase.execSQL("DROP TRIGGER reject_second_shot")
+            val repository = RoomArcheryRepository(database.archeryDao())
+            val id = repository.addSeries(3, 3, shots)
+            val actual = snapshot(database)
+            val added = actual.first().series.single { it.series.id == id }
+            assertEquals(SeriesEntity(id, 3, 3), added.series)
+            assertEquals(listOf(1, 2), added.shots.map { it.number })
+            assertEquals(listOf(8, 7), added.shots.map { it.result })
+            assertEquals(listOf(0.25f, null), added.shots.map { it.radiusNorm })
+            assertEquals(listOf(0f, null), added.shots.map { it.angleDeg })
+            assertTrue(added.shots.all { it.seriesId == id })
+            assertEquals(expectedFixture, actual.map { distance ->
+                distance.copy(series = distance.series.filterNot { it.series.id == id })
+            })
+            assertEquals(shots, repository.getDistance(3)?.series?.single { it.number == 3 }?.shots)
+        }
+    }
+
     private suspend fun withDatabase(block: suspend (ArcheryDatabase) -> Unit) {
         val database = Room.databaseBuilder(context, ArcheryDatabase::class.java, DATABASE_NAME).build()
         try {

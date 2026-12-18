@@ -140,7 +140,8 @@ def refine(model: PointRefiner, image: Image.Image, approximate: tuple[float, fl
 def evaluate_point_refiner(model: PointRefiner, dataset: PatchDataset,
                            config: dict, *, device: str = "cpu") -> dict:
     """Compare localization with the same held-out synthetic offsets."""
-    baseline, corrected, improved = [], [], 0
+    baseline, accepted_baseline, corrected, effective = [], [], [], []
+    improved = 0
     abstained = catastrophic = 0
     for path, truth, approximate in dataset.examples:
         with Image.open(path) as image:
@@ -152,21 +153,33 @@ def evaluate_point_refiner(model: PointRefiner, dataset: PatchDataset,
         baseline.append(before)
         if outcome["abstained"]:
             abstained += 1
+            effective.append(before)
             continue
         after = math.dist(outcome["position"], truth)
+        accepted_baseline.append(before)
         corrected.append(after)
+        effective.append(after)
         improved += after < before
         catastrophic += after > max(2 * before, config["max_displacement_fraction"])
     report = {"samples": len(baseline), "accepted": len(corrected),
-        "abstention_rate": abstained / len(baseline),
-        "baseline_median_fraction": float(np.median(baseline)),
+        "abstention_rate": abstained / len(baseline) if baseline else None,
+        "baseline_median_fraction": float(np.median(baseline)) if baseline else None,
+        "accepted_baseline_median_fraction": float(np.median(accepted_baseline)) if corrected else None,
+        "effective_median_fraction": float(np.median(effective)) if effective else None,
+        "effective_p90_fraction": float(np.percentile(effective, 90)) if effective else None,
+        "effective_p95_fraction": float(np.percentile(effective, 95)) if effective else None,
         "corrected_median_fraction": float(np.median(corrected)) if corrected else None,
         "corrected_p90_fraction": float(np.percentile(corrected, 90)) if corrected else None,
         "corrected_p95_fraction": float(np.percentile(corrected, 95)) if corrected else None,
         "improvement_rate_on_accepted": improved / len(corrected) if corrected else None,
         "worsened_rate_on_accepted": (len(corrected) - improved) / len(corrected) if corrected else None,
         "catastrophic_corrections": catastrophic}
-    report["synthetic_gate"] = "PASS" if corrected and report["corrected_median_fraction"] < report["baseline_median_fraction"] and not catastrophic else "FAIL"
+    report["synthetic_gate"] = "PASS" if (
+        corrected
+        and report["corrected_median_fraction"] < report["accepted_baseline_median_fraction"]
+        and report["effective_median_fraction"] < report["baseline_median_fraction"]
+        and not catastrophic
+    ) else "FAIL"
     return report
 
 

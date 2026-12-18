@@ -9,7 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 from PIL import Image
@@ -207,7 +207,7 @@ class ReviewBrowserTest(unittest.TestCase):
                         self.assertIn("EXIF orientation", response.json()["error"])
                     self.assertEqual(exported, page.request.get(base + "api/export").json())
                     self.assertEqual(0, page.request.get(base + "api/state").json()["sample"]["revision"])
-                    with sqlite3.connect(root / "reviews.sqlite3") as db:
+                    with closing(sqlite3.connect(root / "reviews.sqlite3")) as db, db:
                         for table in ("reviews", "history", "proposals"):
                             self.assertEqual(0, db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
                 finally:

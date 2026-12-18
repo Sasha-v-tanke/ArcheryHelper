@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
@@ -68,7 +69,7 @@ class ReviewApiTest(unittest.TestCase):
                     exported = json.load(response)
 
                 def rows():
-                    with sqlite3.connect(workspace) as db:
+                    with closing(sqlite3.connect(workspace)) as db, db:
                         return [db.execute(f"SELECT * FROM {table}").fetchall()
                                 for table in ("reviews", "history", "proposals")]
 

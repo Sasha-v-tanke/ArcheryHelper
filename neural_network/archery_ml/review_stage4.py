@@ -141,7 +141,7 @@ def serve(manifest: Path, geometry_results: Path | None, data_root: Path, port: 
             self.end_headers()
             self.wfile.write(content)
 
-        def do_POST(self):
+        def do_POST(self) -> None:
             if not self._allowed():
                 return
             if self.headers.get("Origin") not in (None, f"http://127.0.0.1:{self.server.server_port}"):
@@ -185,7 +185,7 @@ def serve(manifest: Path, geometry_results: Path | None, data_root: Path, port: 
             except (ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
                 self._json({"error": str(exc)}, 400)
 
-        def do_GET(self):
+        def do_GET(self) -> None:
             if not self._allowed():
                 return
             path = urlsplit(self.path).path

@@ -2,6 +2,7 @@
 
 import json
 import re
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,67 @@ from neural_network.archery_ml.refinement.workspace import _blank
 
 
 class ReviewApiTest(unittest.TestCase):
+    def test_changed_manifest_rejects_current_revision_import_and_export(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            photo = root / "photo.png"
+            Image.new("RGB", (16, 16), "red").save(photo)
+            manifest = root / "manifest.json"
+            save_manifest(manifest, [DatasetSample("sample", photo, None,
+                raw_annotations=(ImagePointAnnotation(0.2, 0.3),))])
+            workspace = root / "reviews.sqlite3"
+            process = subprocess.Popen([sys.executable, "-m", "archery_ml.review_stage4",
+                "--manifest", str(manifest), "--data-root", str(root),
+                "--workspace", str(workspace)], stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, text=True)
+            try:
+                line = process.stdout.readline()
+                match = re.search(r"http://127\\.0\\.0\\.1:(\\d+)/", line)
+                self.assertIsNotNone(match, line)
+                base = f"http://127.0.0.1:{match.group(1)}"
+
+                def post(route, body):
+                    return urlopen(Request(base + route, data=json.dumps(body).encode(),
+                        headers={"Content-Type": "application/json"}, method="POST"), timeout=3)
+
+                review = _blank()
+                with post("/api/review", {"sample_id": "sample", "revision": 0,
+                                         "review": review}) as response:
+                    self.assertEqual(1, json.load(response)["revision"])
+                with urlopen(base + "/api/export", timeout=3) as response:
+                    exported = json.load(response)
+
+                def rows():
+                    with sqlite3.connect(workspace) as db:
+                        return [db.execute(f"SELECT * FROM {table}").fetchall()
+                                for table in ("reviews", "history", "proposals")]
+
+                before = rows()
+                original = manifest.read_bytes()
+                manifest.write_bytes(original + b"\\n")
+                review["notes"] = "must not persist"
+                for route, body in (
+                    ("/api/review", {"sample_id": "sample", "revision": 1, "review": review}),
+                    ("/api/import", {"schema_version": 2,
+                        "manifest_sha256": exported["manifest_sha256"], "results": {}}),
+                ):
+                    with self.assertRaises(HTTPError) as error:
+                        post(route, body)
+                    self.assertEqual(409, error.exception.code)
+                    self.assertIn("manifest changed", json.load(error.exception)["error"])
+                with self.assertRaises(HTTPError) as error:
+                    urlopen(base + "/api/export", timeout=3)
+                self.assertEqual(409, error.exception.code)
+                self.assertEqual(before, rows())
+                manifest.write_bytes(original)
+                with urlopen(base + "/api/export", timeout=3) as response:
+                    self.assertEqual(exported, json.load(response))
+            finally:
+                process.terminate()
+                process.wait(timeout=5)
+                process.stdout.close()
+                process.stderr.close()
+
     def test_review_survives_server_restart_and_stale_write_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "data"

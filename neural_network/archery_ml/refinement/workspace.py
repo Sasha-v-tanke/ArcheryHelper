@@ -125,8 +125,10 @@ def _face(value: Any, sample: dict[str, Any]) -> None:
 
 class ReviewWorkspace:
     def __init__(self, path: Path, manifest_sha256: str, queue: list[dict[str, Any]],
-                 source_paths: dict[str, Path] | None = None) -> None:
+                 source_paths: dict[str, Path] | None = None,
+                 manifest_path: Path | None = None) -> None:
         self.path = path
+        self.manifest_path = manifest_path.resolve() if manifest_path else None
         self.source_paths = source_paths or {}
         self.manifest_sha256 = manifest_sha256
         self.queue = {sample["id"]: sample for sample in queue}
@@ -153,7 +155,17 @@ class ReviewWorkspace:
         connection.execute("PRAGMA busy_timeout=10000")
         return connection
 
+    def check_manifest(self) -> None:
+        if self.manifest_path is not None:
+            try:
+                digest = hashlib.sha256(self.manifest_path.read_bytes()).hexdigest()
+            except OSError as exc:
+                raise ConflictError("manifest unavailable after opening the workspace") from exc
+            if digest != self.manifest_sha256:
+                raise ConflictError("manifest changed after opening the workspace")
+
     def _check_source(self, sample_id: str) -> None:
+        self.check_manifest()
         if sample_id in self.source_paths:
             path = self.source_paths[sample_id]
             if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != self.queue[sample_id]["original_sha256"]:
@@ -176,6 +188,7 @@ class ReviewWorkspace:
         return {"revision": row[3], "review": json.loads(row[4])}
 
     def all(self) -> dict[str, dict[str, Any]]:
+        self.check_manifest()
         for sample_id in self.queue:
             self._check_source(sample_id)
         with self._connect() as db:
@@ -197,6 +210,7 @@ class ReviewWorkspace:
         now = datetime.now(timezone.utc).isoformat()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            self.check_manifest()
             row = db.execute("SELECT manifest_sha, original_sha, annotation_sha, revision "
                              "FROM reviews WHERE sample_id=?", (sample_id,)).fetchone()
             if row is not None and row[:3] != (self.manifest_sha256, sample["original_sha256"],
@@ -214,6 +228,7 @@ class ReviewWorkspace:
         return {"revision": revision + 1, "review": normalized}
 
     def import_legacy(self, document: Any) -> int:
+        self.check_manifest()
         if (not isinstance(document, dict) or document.get("schema_version") not in (1, 2)
                 or document.get("manifest_sha256") != self.manifest_sha256
                 or not isinstance(document.get("results"), dict)):
@@ -253,6 +268,7 @@ class ReviewWorkspace:
         now = datetime.now(timezone.utc).isoformat()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            self.check_manifest()
             for sample_id, _ in updates:
                 if db.execute("SELECT 1 FROM reviews WHERE sample_id=?", (sample_id,)).fetchone():
                     raise ConflictError("a sample already has a saved review")
@@ -267,6 +283,7 @@ class ReviewWorkspace:
 
 
     def import_proposals(self, document: Any, *, dataset_manifest_sha256: str) -> int:
+        self.check_manifest()
         if (not isinstance(document, dict) or document.get("manifest_sha256") != dataset_manifest_sha256
                 or document["manifest_sha256"] != self.manifest_sha256
                 or not isinstance(document.get("proposals"), list)):
@@ -298,6 +315,7 @@ class ReviewWorkspace:
             raise ValueError("duplicate proposal IDs")
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            self.check_manifest()
             for proposal in accepted:
                 existing = db.execute("SELECT payload FROM proposals WHERE proposal_id=?",
                                       (proposal["proposal_id"],)).fetchone()
@@ -337,6 +355,7 @@ class ReviewWorkspace:
         sample = self.queue[sample_id]
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            self.check_manifest()
             row = db.execute("SELECT status, review_revision, payload FROM proposals "
                              "WHERE sample_id=? AND proposal_id=?", (sample_id, proposal_id)).fetchone()
             if row is None or row[0] != "PENDING":

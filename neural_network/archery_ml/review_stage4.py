@@ -115,7 +115,8 @@ def serve(manifest: Path, geometry_results: Path | None, data_root: Path, port: 
     digest = _sha256(manifest)
     workspace = ReviewWorkspace(workspace_path or data_root / "refinement" / "workspace" / f"{digest}.sqlite3",
                                 digest, queue, {sample["id"]: assets[f"image-{i}"]
-                                                for i, sample in enumerate(queue)})
+                                                for i, sample in enumerate(queue)},
+                                manifest_path=manifest)
     from neural_network.archery_ml.refinement.workflow import LocalWorkflow
     workflow = LocalWorkflow(manifest=manifest, geometry_results=geometry_results,
                              data_root=data_root, workspace=workspace)
@@ -158,6 +159,7 @@ def serve(manifest: Path, geometry_results: Path | None, data_root: Path, port: 
                 if not 0 < length <= 2_000_000:
                     raise ValueError("invalid request size")
                 body = json.loads(self.rfile.read(length))
+                workspace.check_manifest()
                 if path == "/api/job":
                     if (not isinstance(body, dict) or set(body) != {"kind", "params"}
                             or body["kind"] not in workflow.KINDS or not isinstance(body["params"], dict)
@@ -221,6 +223,8 @@ def serve(manifest: Path, geometry_results: Path | None, data_root: Path, port: 
             if path.startswith("/api/proposals/"):
                 try:
                     self._json(workspace.proposals(path[len("/api/proposals/"):]))
+                except ConflictError as exc:
+                    self._json({"error": str(exc)}, 409)
                 except ValueError as exc:
                     self._json({"error": str(exc)}, 400)
                 return

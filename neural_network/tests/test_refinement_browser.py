@@ -2,6 +2,7 @@
 
 import json
 import re
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -87,6 +88,51 @@ def _download_export(page) -> bytes:
 
 
 class ReviewBrowserTest(unittest.TestCase):
+    def test_unsupported_exif_is_read_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            photo = root / "rotated.jpg"
+            exif = Image.Exif()
+            exif[274] = 6
+            Image.new("RGB", (160, 80), "red").save(photo, exif=exif)
+            manifest = root / "manifest.json"
+            save_manifest(manifest, [DatasetSample("sample", photo, None,
+                raw_annotations=(ImagePointAnnotation(.2, .3),))])
+            with _review_server(root, manifest) as base, sync_playwright() as playwright:
+                browser = playwright.chromium.launch()
+                try:
+                    page = browser.new_page()
+                    page.goto(base)
+                    expect(page.locator("#status")).to_contain_text("EXIF orientation")
+                    for control in ("add", "verify", "save", "reviewState", "coverage",
+                                    "notes", "undo", "redo", "face", "reset"):
+                        expect(page.locator("#" + control)).to_be_disabled()
+                    expect(page.locator("#photo .pin")).to_have_count(0)
+                    before = page.request.get(base + "api/state").json()
+                    exported = page.request.get(base + "api/export").json()
+                    page.locator("#photo").click()
+                    page.keyboard.press("Shift+ArrowRight")
+                    page.keyboard.press("1")
+                    self.assertEqual(before, page.evaluate("state"))
+                    review = before["sample"]["review"]
+                    review["corrections"] = {"0": [.4, .5]}
+                    for verified in (False, True):
+                        if verified:
+                            review["review_state"] = "VERIFIED"
+                            review["coverage"] = "COMPLETE"
+                            review["assertions"] = {key: True for key in review["assertions"]}
+                        response = page.request.post(base + "api/review", data={
+                            "sample_id": "sample", "revision": 0, "review": review})
+                        self.assertEqual(409, response.status)
+                        self.assertIn("EXIF orientation", response.json()["error"])
+                    self.assertEqual(exported, page.request.get(base + "api/export").json())
+                    self.assertEqual(0, page.request.get(base + "api/state").json()["sample"]["revision"])
+                    with sqlite3.connect(root / "reviews.sqlite3") as db:
+                        for table in ("reviews", "history", "proposals"):
+                            self.assertEqual(0, db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+                finally:
+                    browser.close()
+
     def test_manual_edit_restart_stale_tab_and_reproducible_export(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "data"

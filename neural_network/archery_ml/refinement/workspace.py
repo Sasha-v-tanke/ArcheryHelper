@@ -198,6 +198,10 @@ class ReviewWorkspace:
         return {sample_id: self._decode_review(sample, by_id.get(sample_id))
                 for sample_id, sample in self.queue.items()}
 
+    def _check_editable(self, sample_id: str) -> None:
+        if self.queue[sample_id].get("exif_orientation", 1) != 1:
+            raise ConflictError("unsupported EXIF orientation; review is read-only")
+
     def save(self, sample_id: str, revision: int, review: dict[str, Any]) -> dict[str, Any]:
         if sample_id not in self.queue:
             raise ValueError("unknown sample ID")
@@ -205,6 +209,7 @@ class ReviewWorkspace:
             raise ValueError("invalid review revision")
         self._check_source(sample_id)
         sample = self.queue[sample_id]
+        self._check_editable(sample_id)
         normalized = validate_review(review, sample)
         payload = json.dumps(normalized, sort_keys=True, ensure_ascii=False, allow_nan=False)
         now = datetime.now(timezone.utc).isoformat()
@@ -243,6 +248,7 @@ class ReviewWorkspace:
                     or record.get("original_sha256") != sample["original_sha256"]
                     or record.get("raw_annotations_sha256") != sample["raw_annotations_sha256"]):
                 raise ConflictError("audit source identity mismatch")
+            self._check_editable(sample_id)
             review = _blank()
             verdict = record.get("verdict", "")
             if verdict not in ("", "ok", "fix", "uncertain"):
@@ -295,6 +301,7 @@ class ReviewWorkspace:
             sample = self.queue.get(proposal.get("sample_id"))
             if sample:
                 self._check_source(sample["id"])
+                self._check_editable(sample["id"])
             if not sample or proposal.get("original_sha256") != sample["original_sha256"] or (
                     proposal.get("base_annotation_sha256") != sample["raw_annotations_sha256"]):
                 raise ConflictError("proposal source image or annotations changed")
@@ -353,6 +360,7 @@ class ReviewWorkspace:
         now = datetime.now(timezone.utc).isoformat()
         self._check_source(sample_id)
         sample = self.queue[sample_id]
+        self._check_editable(sample_id)
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             self.check_manifest()

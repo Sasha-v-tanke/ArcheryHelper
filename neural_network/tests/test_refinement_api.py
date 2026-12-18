@@ -33,7 +33,7 @@ class ReviewApiTest(unittest.TestCase):
                 stderr=subprocess.PIPE, text=True)
             try:
                 line = process.stdout.readline()
-                match = re.search(r"http://127\\.0\\.0\\.1:(\\d+)/", line)
+                match = re.search(r"http://127\.0\.0\.1:(\d+)/", line)
                 self.assertIsNotNone(match, line)
                 base = f"http://127.0.0.1:{match.group(1)}"
 
@@ -55,7 +55,7 @@ class ReviewApiTest(unittest.TestCase):
 
                 before = rows()
                 original = manifest.read_bytes()
-                manifest.write_bytes(original + b"\\n")
+                manifest.write_bytes(original + b"\n")
                 review["notes"] = "must not persist"
                 for route, body in (
                     ("/api/review", {"sample_id": "sample", "revision": 1, "review": review}),

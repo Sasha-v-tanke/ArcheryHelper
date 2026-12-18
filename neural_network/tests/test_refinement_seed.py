@@ -10,6 +10,7 @@ from PIL import Image
 
 from neural_network.archery_ml.contracts import DatasetSample, ImagePointAnnotation, load_manifest, save_manifest
 from neural_network.archery_ml.refinement.seed import build_seed
+from neural_network.archery_ml.refinement.oof import run_oof
 from neural_network.archery_ml.impact_dataset import CanonicalImpactDataset
 from neural_network.archery_ml.data.view import DatasetView
 from neural_network.archery_ml.refinement.versioning import publish_version
@@ -76,6 +77,20 @@ class SeedTest(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 build_seed(version=Path(version["path"]), geometry_results=geometry_path,
                            data_root=root, seeds_root=root / "seeds")
+
+            # Same sample IDs and groups, but a different immutable version.
+            other = publish_version(source_manifest=manifest, source_snapshot=snapshot,
+                data_root=root, workspace=workspace, versions_root=root / "versions",
+                parent_version=version["version_id"])
+            other_path = Path(other["path"])
+            self.assertNotEqual(version["version_id"], other["version_id"])
+            self.assertEqual([(s.id, s.group_id) for s in samples],
+                [(s.id, s.group_id) for s in load_manifest(other_path / "manifest.json")])
+            with self.assertRaisesRegex(ValueError, "OOF seed does not belong"):
+                run_oof(seed_dir=Path(seed["path"]), version=other_path,
+                    geometry_results=geometry_path, config_path=root / "unused.json",
+                    data_root=root, iterations_root=root / "iterations")
+            self.assertFalse((root / "iterations").exists())
 
             # A new confirmed geometry must not transfer the old owner attestation.
             photo = root / "photo-0.png"

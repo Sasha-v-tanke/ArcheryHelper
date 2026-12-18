@@ -65,6 +65,22 @@ def run_oof(*, seed_dir: Path, version: Path, geometry_results: Path,
         raise ValueError("seed manifest differs from its snapshot")
     if snapshot.get("refinement_seed", {}).get("geometry_sha256") != _hash(geometry_results):
         raise ValueError("OOF geometry differs from seed geometry")
+    binding = snapshot.get("refinement_seed", {})
+    metadata = json.loads((version / "metadata.json").read_text(encoding="utf-8"))
+    if (binding.get("owner_review_only") is not True
+            or metadata.get("version_id") != version.name
+            or binding.get("dataset_version") != version.name):
+        raise ValueError("OOF seed does not belong to source dataset version")
+    for artifact in ("manifest", "snapshot", "reviews", "changes"):
+        digest = _hash(version / f"{artifact}.json")
+        if (metadata.get(f"{artifact}_sha256") != digest
+                or binding.get(f"version_{artifact}_sha256") != digest):
+            raise ValueError("OOF seed does not belong to source dataset version")
+    version_snapshot = json.loads((version / "snapshot.json").read_text(encoding="utf-8"))
+    if (version_snapshot.get("manifest_sha256") != metadata["manifest_sha256"]
+            or snapshot.get("refinement") != version_snapshot.get("refinement")
+            or version_snapshot.get("refinement", {}).get("version_id") != version.name):
+        raise ValueError("OOF seed version provenance mismatch")
     samples = load_manifest(source_manifest)
     folds = plan_folds(samples, fold_count, seed)
     original_groups = {}

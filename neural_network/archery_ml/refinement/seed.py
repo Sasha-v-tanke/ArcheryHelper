@@ -39,6 +39,8 @@ def build_seed(*, version: Path, geometry_results: Path, data_root: Path,
             or metadata.get("reviews_sha256") != _hash(version / "reviews.json")
             or metadata.get("changes_sha256") != _hash(version / "changes.json")):
         raise ValueError("dataset version was changed")
+    if metadata.get("version_id") != version.name:
+        raise ValueError("dataset version identity mismatch")
     review_record = json.loads((version / "reviews.json").read_text(encoding="utf-8"))
     if review_record.get("manifest_sha256") != metadata.get("source_manifest_sha256"):
         raise ValueError("owner review has a different source manifest")
@@ -140,7 +142,10 @@ def build_seed(*, version: Path, geometry_results: Path, data_root: Path,
         raise ValueError("INSUFFICIENT_DATA: distinct train and val groups with positive verified canonical impacts are required")
     if groups["train"] & groups["val"]:
         raise ValueError("capture groups leak between train and val")
-    identity = hashlib.sha256(json.dumps({"version": metadata["manifest_sha256"],
+    identity = hashlib.sha256(json.dumps({"version": metadata["version_id"],
+        "version_manifest": metadata["manifest_sha256"],
+        "version_snapshot": metadata["snapshot_sha256"],
+        "version_reviews": metadata["reviews_sha256"],
         "geometry": _hash(geometry_results), "sample_ids": sorted(s.id for s in prepared)},
         sort_keys=True).encode()).hexdigest()[:20]
     seed_id = "seed-" + identity
@@ -160,6 +165,10 @@ def build_seed(*, version: Path, geometry_results: Path, data_root: Path,
         derived = dict(source_snapshot)
         derived["manifest_sha256"] = _hash(output_manifest)
         derived["refinement_seed"] = {"dataset_version": version.name,
+            "version_manifest_sha256": metadata["manifest_sha256"],
+            "version_snapshot_sha256": metadata["snapshot_sha256"],
+            "version_reviews_sha256": metadata["reviews_sha256"],
+            "version_changes_sha256": metadata["changes_sha256"],
             "geometry_sha256": _hash(geometry_results), "owner_review_only": True,
             "sample_ids": sorted(s.id for s in prepared)}
         _json(staging / "snapshot.json", derived)

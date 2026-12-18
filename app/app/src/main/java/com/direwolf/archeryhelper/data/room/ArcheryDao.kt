@@ -90,6 +90,13 @@ interface ArcheryDao {
     @Insert
     suspend fun insertShots(entities: List<ShotEntity>)
 
+    @Transaction
+    suspend fun insertSeriesWithShots(series: SeriesEntity, shots: List<ShotEntity>): Long {
+        val seriesId = insertSeries(series)
+        insertShots(shots.map { it.copy(seriesId = seriesId) })
+        return seriesId
+    }
+
     @Query("UPDATE distances SET distanceMeters = :distanceMeters WHERE id = :distanceId")
     suspend fun updateDistanceMeters(distanceId: Long, distanceMeters: Int)
 

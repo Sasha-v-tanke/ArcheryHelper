@@ -63,11 +63,11 @@ class RoomArcheryRepository(
     }
 
     override suspend fun addSeries(distanceId: Long, seriesNumber: Int, shots: List<Shot>): Long {
-        val seriesId = dao.insertSeries(SeriesEntity(distanceId = distanceId, number = seriesNumber))
-        dao.insertShots(
+        return dao.insertSeriesWithShots(
+            SeriesEntity(distanceId = distanceId, number = seriesNumber),
             shots.map {
                 ShotEntity(
-                    seriesId = seriesId,
+                    seriesId = 0,
                     number = it.number,
                     result = it.result,
                     radiusNorm = it.radiusNorm,
@@ -75,7 +75,6 @@ class RoomArcheryRepository(
                 )
             }
         )
-        return seriesId
     }
 
     override suspend fun clearAll() {

@@ -41,8 +41,6 @@ class ReviewApiTest(unittest.TestCase):
                     process.wait(timeout=5)
                     process.stdout.close()
                     process.stderr.close()
-                    if "PermissionError: [Errno 1] Operation not permitted" in details:
-                        self.skipTest("sandbox disallows loopback socket binding")
                     raise AssertionError(details)
                 return process, f"http://127.0.0.1:{match.group(1)}"
 

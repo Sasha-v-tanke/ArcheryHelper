@@ -165,6 +165,9 @@ class ReviewWorkspace:
         with self._connect() as db:
             row = db.execute("SELECT manifest_sha, original_sha, annotation_sha, revision, data "
                              "FROM reviews WHERE sample_id=?", (sample_id,)).fetchone()
+        return self._decode_review(sample, row)
+
+    def _decode_review(self, sample: dict[str, Any], row: tuple | None) -> dict[str, Any]:
         if row is None:
             return {"revision": 0, "review": _blank()}
         if row[:3] != (self.manifest_sha256, sample["original_sha256"],
@@ -173,7 +176,14 @@ class ReviewWorkspace:
         return {"revision": row[3], "review": json.loads(row[4])}
 
     def all(self) -> dict[str, dict[str, Any]]:
-        return {sample_id: self.get(sample_id) for sample_id in self.queue}
+        for sample_id in self.queue:
+            self._check_source(sample_id)
+        with self._connect() as db:
+            rows = db.execute("SELECT sample_id, manifest_sha, original_sha, annotation_sha, "
+                              "revision, data FROM reviews").fetchall()
+        by_id = {row[0]: row[1:] for row in rows}
+        return {sample_id: self._decode_review(sample, by_id.get(sample_id))
+                for sample_id, sample in self.queue.items()}
 
     def save(self, sample_id: str, revision: int, review: dict[str, Any]) -> dict[str, Any]:
         if sample_id not in self.queue:

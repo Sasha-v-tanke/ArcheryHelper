@@ -118,7 +118,9 @@ def publish_version(*, source_manifest: Path, source_snapshot: Path,
         _json(staging / "snapshot.json", derived)
         _json(staging / "changes.json", {"changes": changes})
         _json(staging / "reviews.json", {"manifest_sha256": source_sha,
-            "results": workspace.export()["results"]})
+            "results": {sample_id: {"original_sha256": workspace.queue[sample_id]["original_sha256"],
+                "raw_annotations_sha256": workspace.queue[sample_id]["raw_annotations_sha256"],
+                **state} for sample_id, state in states.items() if state["revision"]}})
         summary = {"verified": sum(s["review"]["review_state"] == "VERIFIED" for s in states.values()),
                    "unverified": sum(s["review"]["review_state"] != "VERIFIED" for s in states.values()),
                    "accepted_changes": len(changes)}

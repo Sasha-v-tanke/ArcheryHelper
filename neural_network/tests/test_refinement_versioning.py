@@ -5,6 +5,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from PIL import Image
 
@@ -56,6 +57,37 @@ class VersioningTest(unittest.TestCase):
                         ["owner_review_only"])
         with self.assertRaises(FileExistsError):
             self.publish()
+
+    def test_publication_uses_one_review_snapshot(self):
+        review = _blank()
+        review["review_state"] = "VERIFIED"
+        review["coverage"] = "COMPLETE"
+        review["assertions"] = {key: True for key in review["assertions"]}
+        review["corrections"] = {"0": [0.5, 0.6]}
+        self.workspace.save("image", 0, review)
+        read_all = self.workspace.all
+
+        def read_then_edit():
+            states = read_all()
+            review["corrections"] = {"0": [0.7, 0.8]}
+            self.workspace.save("image", 1, review)
+            return states
+
+        with patch.object(self.workspace, "all", side_effect=read_then_edit) as read:
+            result = self.publish()
+        self.assertEqual(1, read.call_count)
+        self.assertEqual(2, self.workspace.get("image")["revision"])
+        version = Path(result["path"])
+        point = load_manifest(version / "manifest.json")[0].raw_annotations[0]
+        self.assertEqual((0.5, 0.6), (point.x_fraction, point.y_fraction))
+        changes = json.loads((version / "changes.json").read_text())["changes"]
+        self.assertEqual(0.5, changes[0]["new"]["x_fraction"])
+        self.assertEqual(0.6, changes[0]["new"]["y_fraction"])
+        snapshot = json.loads((version / "snapshot.json").read_text())
+        self.assertEqual({"image": 1}, snapshot["refinement"]["review_revisions"])
+        record = json.loads((version / "reviews.json").read_text())["results"]["image"]
+        self.assertEqual(1, record["revision"])
+        self.assertEqual([0.5, 0.6], record["review"]["corrections"]["0"])
 
     def test_changed_image_blocks_publication(self):
         review = _blank()

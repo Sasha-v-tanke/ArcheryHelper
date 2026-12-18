@@ -83,17 +83,23 @@ class PatchDataset(Dataset):
             for index, point in enumerate(points):
                 # A neighbour inside the patch makes identity ambiguous: abstain during training.
                 with Image.open(sample.image_path) as image:
-                    radius = min(image.size) * span_fraction / 2
+                    width, height = image.size
+                    radius = min(width, height) * span_fraction / 2
+                    if radius < 1:
+                        raise ValueError("training patch must span at least two pixels")
                     if any(math.hypot((point[0] - other[0]) * image.width,
                                       (point[1] - other[1]) * image.height) < radius
                            for other_index, other in enumerate(points) if other_index != index):
                         continue
                 for repeat in range(repetitions):
                     rng = random.Random(f"{random_seed}:{sample.id}:{index}:{repeat}")
-                    dx = rng.uniform(-jitter_fraction, jitter_fraction)
-                    dy = rng.uniform(-jitter_fraction, jitter_fraction)
-                    self.examples.append((sample.image_path, point,
-                        (min(1., max(0., point[0] + dx)), min(1., max(0., point[1] + dy)))))
+                    # Reserve one pixel for rounded crop bounds and transform span.
+                    limit = min(min(width, height) * jitter_fraction, radius - 1)
+                    dx = rng.uniform(-limit, limit) / width
+                    dy = rng.uniform(-limit, limit) / height
+                    approximate = (min(1., max(0., point[0] + dx)),
+                                   min(1., max(0., point[1] + dy)))
+                    self.examples.append((sample.image_path, point, approximate))
         if not self.examples:
             raise ValueError(f"INSUFFICIENT_DATA: no unambiguous {split} impact patches")
 
@@ -107,9 +113,11 @@ class PatchDataset(Dataset):
                                              span_fraction=self.span_fraction)
         pixels = torch.from_numpy(np.asarray(patch, dtype=np.float32).copy()).permute(2, 0, 1) / 255
         side = self.size // 4
+        if transform.span <= 0:
+            raise ValueError("invalid training patch span")
         x = (truth[0] * transform.image_width - transform.center_x) / transform.span + .5
         y = (truth[1] * transform.image_height - transform.center_y) / transform.span + .5
-        if not 0 <= x <= 1 or not 0 <= y <= 1:
+        if not all(math.isfinite(v) and 0 <= v <= 1 for v in (x, y)):
             raise ValueError("jitter moved the truth outside the patch")
         grid_y, grid_x = torch.meshgrid(torch.arange(side), torch.arange(side), indexing="ij")
         target = torch.exp(-((grid_x - x * (side - 1)) ** 2 +

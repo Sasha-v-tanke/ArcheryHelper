@@ -1,3 +1,4 @@
+import hashlib
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,11 +8,43 @@ import torch
 from PIL import Image
 
 from neural_network.archery_ml.refinement.point_refiner import (
-    PointRefiner, extract_patch, refine, evaluate_point_refiner,
+    PatchDataset, PointRefiner, extract_patch, refine, evaluate_point_refiner,
 )
+
+from neural_network.archery_ml.contracts import DatasetSample, ImagePointAnnotation, save_manifest
 
 
 class PointRefinerTest(unittest.TestCase):
+    def test_training_jitter_stays_inside_rectangular_and_edge_patches(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for width, height in ((2000, 400), (400, 2000), (2001, 401), (17, 19)):
+                with self.subTest(size=(width, height)):
+                    photo = root / "image.png"
+                    Image.new("RGB", (width, height), "white").save(photo)
+                    digest = hashlib.sha256(photo.read_bytes()).hexdigest()
+                    manifest = root / "manifest.json"
+                    points = [(0., 0.), (1., 1.), (0., 1.), (1., 0.), (.5, .5)]
+                    save_manifest(manifest, [DatasetSample("sample", photo, None,
+                        split="train", raw_annotations=tuple(ImagePointAnnotation(*p) for p in points),
+                        capture_metadata={"refinement_review": {
+                            "owner_review_revision": 1, "source_image_sha256": digest}})])
+                    for jitter in (0., .039):
+                        dataset = PatchDataset(manifest, "train", jitter_fraction=jitter,
+                                               repetitions=8)
+                        self.assertEqual(len(points) * 8, len(dataset))
+                        for index, (_, truth, approximate) in enumerate(dataset.examples):
+                            self.assertLessEqual(abs(truth[0] - approximate[0]) * width,
+                                                 min(width, height) * jitter + 1e-8)
+                            self.assertLessEqual(abs(truth[1] - approximate[1]) * height,
+                                                 min(width, height) * jitter + 1e-8)
+                            pixels, target, detail = dataset[index]
+                            self.assertEqual((3, 96, 96), tuple(pixels.shape))
+                            self.assertEqual((1, 24, 24), tuple(target.shape))
+                            self.assertTrue(torch.isfinite(target).all())
+                            self.assertGreater(float(target.max()), .5)
+                            self.assertTrue(torch.isfinite(detail).all())
+
     def test_patch_roundtrip_near_image_edge(self):
         image = Image.new("RGB", (800, 400), "white")
         patch, transform = extract_patch(image, (0.01, 0.02), size=96)

@@ -1,5 +1,6 @@
 """The local review server persists edits and rejects stale revisions."""
 
+import errno
 import json
 import re
 import sqlite3
@@ -8,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -15,9 +17,26 @@ from PIL import Image
 
 from neural_network.archery_ml.contracts import DatasetSample, ImagePointAnnotation, save_manifest
 from neural_network.archery_ml.refinement.workspace import _blank
+from neural_network.archery_ml import review_stage4
 
 
 class ReviewApiTest(unittest.TestCase):
+    def test_startup_failure_closes_job_manager_once(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            photo = root / "photo.png"
+            Image.new("RGB", (16, 16), "red").save(photo)
+            manifest = root / "manifest.json"
+            save_manifest(manifest, [DatasetSample("sample", photo, None,
+                raw_annotations=(ImagePointAnnotation(0.2, 0.3),))])
+            failure = OSError(errno.EADDRINUSE, "synthetic occupied port")
+            with (patch.object(review_stage4, "JobManager") as manager,
+                  patch.object(review_stage4, "ThreadingHTTPServer", side_effect=failure)):
+                with self.assertRaises(OSError) as caught:
+                    review_stage4.serve(manifest, None, root)
+                self.assertIs(failure, caught.exception)
+                manager.return_value.close.assert_called_once_with()
+
     def test_changed_manifest_rejects_current_revision_import_and_export(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

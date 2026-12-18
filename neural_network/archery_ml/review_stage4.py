@@ -121,148 +121,148 @@ def serve(manifest: Path, geometry_results: Path | None, data_root: Path, port: 
     workflow = LocalWorkflow(manifest=manifest, geometry_results=geometry_results,
                              data_root=data_root, workspace=workspace)
     jobs = JobManager(workspace.path.with_name(workspace.path.stem + "-jobs.sqlite3"))
-    page = PAGE.replace("__QUEUE__", json.dumps(queue, ensure_ascii=False).replace("<", "\\u003c"))
-    page = page.replace("__MANIFEST_SHA__", json.dumps(digest)).encode("utf-8")
+    try:
+        page = PAGE.replace("__QUEUE__", json.dumps(queue, ensure_ascii=False).replace("<", "\\u003c"))
+        page = page.replace("__MANIFEST_SHA__", json.dumps(digest)).encode("utf-8")
 
-    class Handler(BaseHTTPRequestHandler):
-        def _allowed(self) -> bool:
-            if self.headers.get("Host") != f"127.0.0.1:{self.server.server_port}":
-                self.send_error(403)
-                return False
-            return True
+        class Handler(BaseHTTPRequestHandler):
+            def _allowed(self) -> bool:
+                if self.headers.get("Host") != f"127.0.0.1:{self.server.server_port}":
+                    self.send_error(403)
+                    return False
+                return True
 
-        def _json(self, result: object, status: int = 200) -> None:
-            content = json.dumps(result, ensure_ascii=False, allow_nan=False).encode("utf-8")
-            self.send_response(status)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(content)))
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.end_headers()
-            self.wfile.write(content)
+            def _json(self, result: object, status: int = 200) -> None:
+                content = json.dumps(result, ensure_ascii=False, allow_nan=False).encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(content)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                self.wfile.write(content)
 
-        def do_POST(self) -> None:
-            if not self._allowed():
-                return
-            if self.headers.get("Origin") not in (None, f"http://127.0.0.1:{self.server.server_port}"):
-                self.send_error(403)
-                return
-            path = urlsplit(self.path).path
-            if path not in ("/api/review", "/api/import", "/api/proposal", "/api/job"):
-                self.send_error(404)
-                return
-            if self.headers.get("Content-Type", "").split(";", 1)[0] != "application/json":
-                self.send_error(415)
-                return
-            try:
-                length = int(self.headers.get("Content-Length", "0"))
-                if not 0 < length <= 2_000_000:
-                    raise ValueError("invalid request size")
-                body = json.loads(self.rfile.read(length))
-                workspace.check_manifest()
-                if path == "/api/job":
-                    if (not isinstance(body, dict) or set(body) != {"kind", "params"}
-                            or body["kind"] not in workflow.KINDS or not isinstance(body["params"], dict)
-                            or set(body["params"]) - {"version", "seed", "run", "audit", "iteration"}):
-                        raise ValueError("invalid job request")
-                    job_id = jobs.submit(body["kind"], body,
-                        lambda: workflow.run(body["kind"], body["params"]))
-                    result = {"job_id": job_id}
-                elif path == "/api/review":
-                    if not isinstance(body, dict) or set(body) != {"sample_id", "revision", "review"}:
-                        raise ValueError("invalid review request")
-                    result = workspace.save(body["sample_id"], body["revision"], body["review"])
-                elif path == "/api/proposal":
-                    if not isinstance(body, dict) or set(body) != {"sample_id", "proposal_id", "decision", "revision", "edited_position"}:
-                        raise ValueError("invalid proposal decision")
-                    result = workspace.decide_proposal(body["sample_id"], body["proposal_id"],
-                        body["decision"], body["revision"], body["edited_position"])
-                else:
-                    result = {"imported": workspace.import_legacy(body)}
-                self._json(result)
-            except ConflictError as exc:
-                self._json({"error": str(exc)}, 409)
-            except (ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
-                self._json({"error": str(exc)}, 400)
-
-        def do_GET(self) -> None:
-            if not self._allowed():
-                return
-            path = urlsplit(self.path).path
-            if path == "/api/jobs":
-                self._json(jobs.list())
-                return
-            if path == "/api/catalog":
-                self._json(workflow.catalog())
-                return
-            if path == "/api/dashboard":
+            def do_POST(self) -> None:
+                if not self._allowed():
+                    return
+                if self.headers.get("Origin") not in (None, f"http://127.0.0.1:{self.server.server_port}"):
+                    self.send_error(403)
+                    return
+                path = urlsplit(self.path).path
+                if path not in ("/api/review", "/api/import", "/api/proposal", "/api/job"):
+                    self.send_error(404)
+                    return
+                if self.headers.get("Content-Type", "").split(";", 1)[0] != "application/json":
+                    self.send_error(415)
+                    return
                 try:
-                    reviews = workspace.all()
-                    states = [item["review"] for item in reviews.values()]
-                    self._json({"photos": len(queue),
-                        "original_impacts": sum(len(item["raw"]) for item in queue),
-                        "reviewed": sum(item["review_state"] != "UNREVIEWED" for item in states),
-                        "verified": sum(item["review_state"] == "VERIFIED" for item in states),
-                        "needs_correction": sum(item["review_state"] == "NEEDS_CORRECTION" for item in states),
-                        "excluded": sum(item["review_state"] == "EXCLUDED" for item in states),
-                        "moved": sum(len(item["corrections"]) for item in states),
-                        "added": sum(len(item["added"]) for item in states),
-                        "removed": sum(len(item["excluded"]) for item in states),
-                        "pending_proposals": sum(sum(p["status"] == "PENDING" for p in
-                            workspace.proposals(sample_id)) for sample_id in workspace.queue),
-                        "canonical_crops": sum(bool(item["faces"]) for item in queue)})
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if not 0 < length <= 2_000_000:
+                        raise ValueError("invalid request size")
+                    body = json.loads(self.rfile.read(length))
+                    workspace.check_manifest()
+                    if path == "/api/job":
+                        if (not isinstance(body, dict) or set(body) != {"kind", "params"}
+                                or body["kind"] not in workflow.KINDS or not isinstance(body["params"], dict)
+                                or set(body["params"]) - {"version", "seed", "run", "audit", "iteration"}):
+                            raise ValueError("invalid job request")
+                        job_id = jobs.submit(body["kind"], body,
+                            lambda: workflow.run(body["kind"], body["params"]))
+                        result = {"job_id": job_id}
+                    elif path == "/api/review":
+                        if not isinstance(body, dict) or set(body) != {"sample_id", "revision", "review"}:
+                            raise ValueError("invalid review request")
+                        result = workspace.save(body["sample_id"], body["revision"], body["review"])
+                    elif path == "/api/proposal":
+                        if not isinstance(body, dict) or set(body) != {"sample_id", "proposal_id", "decision", "revision", "edited_position"}:
+                            raise ValueError("invalid proposal decision")
+                        result = workspace.decide_proposal(body["sample_id"], body["proposal_id"],
+                            body["decision"], body["revision"], body["edited_position"])
+                    else:
+                        result = {"imported": workspace.import_legacy(body)}
+                    self._json(result)
                 except ConflictError as exc:
                     self._json({"error": str(exc)}, 409)
-                return
-            if path == "/api/state":
-                try:
-                    self._json(workspace.all())
-                except ConflictError as exc:
-                    self._json({"error": str(exc)}, 409)
-                return
-            if path.startswith("/api/proposals/"):
-                try:
-                    self._json(workspace.proposals(path[len("/api/proposals/"):]))
-                except ConflictError as exc:
-                    self._json({"error": str(exc)}, 409)
-                except ValueError as exc:
+                except (ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
                     self._json({"error": str(exc)}, 400)
-                return
-            if path == "/api/export":
-                try:
-                    self._json(workspace.export())
-                except ConflictError as exc:
-                    self._json({"error": str(exc)}, 409)
-                return
-            if path == "/":
-                content, mime = page, "text/html; charset=utf-8"
-            elif path.startswith("/asset/") and path[7:] in assets:
-                source = assets[path[7:]]
-                content = source.read_bytes()
-                mime = mimetypes.guess_type(source.name)[0] or "application/octet-stream"
-            else:
-                self.send_error(404)
-                return
-            self.send_response(200)
-            self.send_header("Content-Type", mime)
-            self.send_header("Content-Length", str(len(content)))
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Content-Security-Policy",
-                             "default-src 'none'; img-src 'self'; connect-src 'self'; "
-                             "script-src 'unsafe-inline'; style-src 'unsafe-inline'")
-            self.end_headers()
-            self.wfile.write(content)
 
-    with ThreadingHTTPServer(("127.0.0.1", port), Handler) as server:
-        url = f"http://127.0.0.1:{server.server_port}/"
-        print(f"Review {len(queue)} samples at {url}", flush=True)
-        if open_browser:
-            webbrowser.open(url)
-        try:
+            def do_GET(self) -> None:
+                if not self._allowed():
+                    return
+                path = urlsplit(self.path).path
+                if path == "/api/jobs":
+                    self._json(jobs.list())
+                    return
+                if path == "/api/catalog":
+                    self._json(workflow.catalog())
+                    return
+                if path == "/api/dashboard":
+                    try:
+                        reviews = workspace.all()
+                        states = [item["review"] for item in reviews.values()]
+                        self._json({"photos": len(queue),
+                            "original_impacts": sum(len(item["raw"]) for item in queue),
+                            "reviewed": sum(item["review_state"] != "UNREVIEWED" for item in states),
+                            "verified": sum(item["review_state"] == "VERIFIED" for item in states),
+                            "needs_correction": sum(item["review_state"] == "NEEDS_CORRECTION" for item in states),
+                            "excluded": sum(item["review_state"] == "EXCLUDED" for item in states),
+                            "moved": sum(len(item["corrections"]) for item in states),
+                            "added": sum(len(item["added"]) for item in states),
+                            "removed": sum(len(item["excluded"]) for item in states),
+                            "pending_proposals": sum(sum(p["status"] == "PENDING" for p in
+                                workspace.proposals(sample_id)) for sample_id in workspace.queue),
+                            "canonical_crops": sum(bool(item["faces"]) for item in queue)})
+                    except ConflictError as exc:
+                        self._json({"error": str(exc)}, 409)
+                    return
+                if path == "/api/state":
+                    try:
+                        self._json(workspace.all())
+                    except ConflictError as exc:
+                        self._json({"error": str(exc)}, 409)
+                    return
+                if path.startswith("/api/proposals/"):
+                    try:
+                        self._json(workspace.proposals(path[len("/api/proposals/"):]))
+                    except ConflictError as exc:
+                        self._json({"error": str(exc)}, 409)
+                    except ValueError as exc:
+                        self._json({"error": str(exc)}, 400)
+                    return
+                if path == "/api/export":
+                    try:
+                        self._json(workspace.export())
+                    except ConflictError as exc:
+                        self._json({"error": str(exc)}, 409)
+                    return
+                if path == "/":
+                    content, mime = page, "text/html; charset=utf-8"
+                elif path.startswith("/asset/") and path[7:] in assets:
+                    source = assets[path[7:]]
+                    content = source.read_bytes()
+                    mime = mimetypes.guess_type(source.name)[0] or "application/octet-stream"
+                else:
+                    self.send_error(404)
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", mime)
+                self.send_header("Content-Length", str(len(content)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Content-Security-Policy",
+                                 "default-src 'none'; img-src 'self'; connect-src 'self'; "
+                                 "script-src 'unsafe-inline'; style-src 'unsafe-inline'")
+                self.end_headers()
+                self.wfile.write(content)
+
+        with ThreadingHTTPServer(("127.0.0.1", port), Handler) as server:
+            url = f"http://127.0.0.1:{server.server_port}/"
+            print(f"Review {len(queue)} samples at {url}", flush=True)
+            if open_browser:
+                webbrowser.open(url)
             server.serve_forever()
-        finally:
-            jobs.close()
+    finally:
+        jobs.close()
 
 
 def main() -> None:

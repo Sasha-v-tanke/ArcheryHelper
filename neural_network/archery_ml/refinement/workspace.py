@@ -10,6 +10,7 @@ import hashlib
 import json
 import math
 import sqlite3
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -135,7 +136,7 @@ class ReviewWorkspace:
         if len(self.queue) != len(queue):
             raise ValueError("duplicate sample IDs")
         path.parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             db.execute("""CREATE TABLE IF NOT EXISTS reviews (
                 sample_id TEXT PRIMARY KEY, manifest_sha TEXT NOT NULL,
                 original_sha TEXT NOT NULL, annotation_sha TEXT NOT NULL,
@@ -152,7 +153,11 @@ class ReviewWorkspace:
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path, timeout=10)
-        connection.execute("PRAGMA busy_timeout=10000")
+        try:
+            connection.execute("PRAGMA busy_timeout=10000")
+        except BaseException:
+            connection.close()
+            raise
         return connection
 
     def check_manifest(self) -> None:
@@ -174,7 +179,7 @@ class ReviewWorkspace:
     def get(self, sample_id: str) -> dict[str, Any]:
         self._check_source(sample_id)
         sample = self.queue[sample_id]
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             row = db.execute("SELECT manifest_sha, original_sha, annotation_sha, revision, data "
                              "FROM reviews WHERE sample_id=?", (sample_id,)).fetchone()
         return self._decode_review(sample, row)
@@ -191,7 +196,7 @@ class ReviewWorkspace:
         self.check_manifest()
         for sample_id in self.queue:
             self._check_source(sample_id)
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             rows = db.execute("SELECT sample_id, manifest_sha, original_sha, annotation_sha, "
                               "revision, data FROM reviews").fetchall()
         by_id = {row[0]: row[1:] for row in rows}
@@ -213,7 +218,7 @@ class ReviewWorkspace:
         normalized = validate_review(review, sample)
         payload = json.dumps(normalized, sort_keys=True, ensure_ascii=False, allow_nan=False)
         now = datetime.now(timezone.utc).isoformat()
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             self.check_manifest()
             row = db.execute("SELECT manifest_sha, original_sha, annotation_sha, revision "
@@ -272,7 +277,7 @@ class ReviewWorkspace:
             updates.append((sample_id, validate_review(review, sample)))
         # Import the entire document or none of it; never replace existing work.
         now = datetime.now(timezone.utc).isoformat()
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             self.check_manifest()
             for sample_id, _ in updates:
@@ -320,7 +325,7 @@ class ReviewWorkspace:
             accepted.append(proposal)
         if len({p["proposal_id"] for p in accepted}) != len(accepted):
             raise ValueError("duplicate proposal IDs")
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             self.check_manifest()
             for proposal in accepted:
@@ -340,7 +345,7 @@ class ReviewWorkspace:
     def proposals(self, sample_id: str) -> list[dict[str, Any]]:
         if sample_id not in self.queue:
             raise ValueError("unknown sample ID")
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             rows = db.execute("SELECT payload, status, review_revision FROM proposals WHERE sample_id=?",
                               (sample_id,)).fetchall()
         current = self.get(sample_id)["revision"]
@@ -361,7 +366,7 @@ class ReviewWorkspace:
         self._check_source(sample_id)
         sample = self.queue[sample_id]
         self._check_editable(sample_id)
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             self.check_manifest()
             row = db.execute("SELECT status, review_revision, payload FROM proposals "

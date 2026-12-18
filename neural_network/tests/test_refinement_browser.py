@@ -25,13 +25,14 @@ from neural_network.archery_ml.review_stage4 import build_queue
 
 
 @contextmanager
-def _review_server(root: Path, manifest: Path):
+def _review_server(root: Path, manifest: Path, geometry: Path | None = None):
     log = root / "server.log"
     with log.open("wb") as output:
         process = subprocess.Popen(
             [sys.executable, "-m", "archery_ml.review_stage4",
              "--manifest", str(manifest), "--data-root", str(root),
-             "--workspace", str(root / "reviews.sqlite3")],
+             "--workspace", str(root / "reviews.sqlite3")] +
+            (["--geometry-results", str(geometry)] if geometry else []),
             stdout=output, stderr=subprocess.STDOUT,
         )
         try:

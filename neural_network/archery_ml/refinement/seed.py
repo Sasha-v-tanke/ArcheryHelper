@@ -65,6 +65,9 @@ def build_seed(*, version: Path, geometry_results: Path, data_root: Path,
                 or state.get("issues") or not all(state.get("assertions", {}).values())):
             blocked[sample.id] = "annotation completeness is not confirmed"
             continue
+        if review.get("original_sha256") != entry["original_sha256"]:
+            blocked[sample.id] = "original image changed since owner review"
+            continue
         if entry["reasons"] or not entry["faces"]:
             blocked[sample.id] = "; ".join(entry["reasons"]) or "no canonical crop"
             continue

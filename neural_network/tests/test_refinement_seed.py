@@ -77,6 +77,24 @@ class SeedTest(unittest.TestCase):
                 build_seed(version=Path(version["path"]), geometry_results=geometry_path,
                            data_root=root, seeds_root=root / "seeds")
 
+            # A new confirmed geometry must not transfer the old owner attestation.
+            photo = root / "photo-0.png"
+            old_sha = hashlib.sha256(photo.read_bytes()).hexdigest()
+            Image.new("RGB", (512, 512), (90, 80, 70)).save(photo)
+            new_sha = hashlib.sha256(photo.read_bytes()).hexdigest()
+            self.assertNotEqual(old_sha, new_sha)
+            geometry[new_sha] = dict(geometry.pop(old_sha), original_id=new_sha)
+            geometry_path.write_text(json.dumps(geometry))
+            changed_queue, _ = build_queue(Path(version["path"]) / "manifest.json",
+                                           geometry_path, root)
+            self.assertEqual([], changed_queue[0]["reasons"])
+            self.assertTrue(changed_queue[0]["faces"])
+            changed_seeds = root / "changed-seeds"
+            with self.assertRaisesRegex(ValueError, "INSUFFICIENT_DATA"):
+                build_seed(version=Path(version["path"]), geometry_results=geometry_path,
+                           data_root=root, seeds_root=changed_seeds)
+            self.assertFalse(changed_seeds.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

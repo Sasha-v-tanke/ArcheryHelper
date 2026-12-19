@@ -7,7 +7,6 @@ import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 import com.direwolf.archeryhelper.R
 import com.direwolf.archeryhelper.utils.Distance
-import com.direwolf.archeryhelper.utils.Series
 
 class DistancesListAdapter(
     private val distances: List<Distance>,
@@ -33,7 +32,7 @@ class DistancesListAdapter(
     override fun onBindViewHolder(holder: DistanceViewHolder, position: Int) {
         val distance = distances[position]
 
-        holder.tvIndex.text = "#${position + 1}"
+        holder.tvIndex.text = "#${distance.number}"
         holder.tvDate.text = distance.date
         holder.tvDistance.text = "${distance.distance}м"
 
@@ -48,7 +47,7 @@ class DistancesListAdapter(
         holder.tvShotsCount.text = "Выстрелы: $shotsCount"
 
         holder.itemView.setOnClickListener {
-            onClick(position + 1)
+            onClick(distance.number)
         }
     }
 

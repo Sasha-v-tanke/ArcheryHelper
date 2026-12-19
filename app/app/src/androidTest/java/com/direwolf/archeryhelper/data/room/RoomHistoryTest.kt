@@ -248,20 +248,34 @@ class RoomHistoryTest {
 
     @Test
     fun failedLegacyImportRollsBackAndCanRetry() = runBlocking {
-        assertTrue(prefs.edit()
-            .putString("distance_1", "legacy one")
-            .putInt("distance_1_series_1_shot_1_result", 11)
-            .putString("distance_2", "legacy two")
-            .putInt("distance_2_series_1_shot_1_result", 7)
-            .commit())
+        assertTrue(
+            prefs.edit()
+                .putString("distance_1", "legacy one")
+                .putInt("distance_1_series_1_shot_1_result", 11)
+                .putString("distance_2", "legacy two")
+                .putInt("distance_2_series_1_shot_1_result", 7)
+                .commit()
+        )
         val originalPrefs = prefs.all.toMap()
         val expected = listOf(
-            DistanceWithSeries(DistanceEntity(1, "legacy one", 0, 50, "MANUAL"),
-                listOf(SeriesWithShots(SeriesEntity(1, 1, 1),
-                    listOf(ShotEntity(1, 1, 1, 11, null, null))))),
-            DistanceWithSeries(DistanceEntity(2, "legacy two", 0, 50, "MANUAL"),
-                listOf(SeriesWithShots(SeriesEntity(2, 2, 1),
-                    listOf(ShotEntity(2, 2, 1, 7, null, null)))))
+            DistanceWithSeries(
+                DistanceEntity(1, "legacy one", 0, 50, "MANUAL"),
+                listOf(
+                    SeriesWithShots(
+                        SeriesEntity(1, 1, 1),
+                        listOf(ShotEntity(1, 1, 1, 11, null, null))
+                    )
+                )
+            ),
+            DistanceWithSeries(
+                DistanceEntity(2, "legacy two", 0, 50, "MANUAL"),
+                listOf(
+                    SeriesWithShots(
+                        SeriesEntity(2, 2, 1),
+                        listOf(ShotEntity(2, 2, 1, 7, null, null))
+                    )
+                )
+            )
         )
 
         withDatabase { database ->
@@ -283,7 +297,11 @@ class RoomHistoryTest {
         }
 
         withDatabase { database ->
-            assertEquals("Partial legacy import persisted", emptyList<DistanceWithSeries>(), snapshot(database))
+            assertEquals(
+                "Partial legacy import persisted",
+                emptyList<DistanceWithSeries>(),
+                snapshot(database)
+            )
             assertEquals(originalPrefs, prefs.all)
             assertTrue(!prefs.getBoolean(MIGRATION_DONE, false))
             database.openHelper.writableDatabase.execSQL("DROP TRIGGER reject_second_distance")

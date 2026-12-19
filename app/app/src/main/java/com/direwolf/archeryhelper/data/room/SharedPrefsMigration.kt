@@ -41,10 +41,10 @@ object SharedPrefsMigration {
                     val angle = if (prefs.contains("${base}_angle")) prefs.getFloat("${base}_angle", 0f) else null
                     val point = if (radius != null && angle != null) ShotPoint.fromPolar(radius, angle) else null
                     val shot = Shot(
-                            number = shotIndex,
-                            result = prefs.getInt("${base}_result", 0),
-                            xNorm = point?.xNorm,
-                            yNorm = point?.yNorm
+                        number = shotIndex,
+                        result = prefs.getInt("${base}_result", 0),
+                        xNorm = point?.xNorm,
+                        yNorm = point?.yNorm
                     )
                     shots.add(ShotEntity(
                         seriesId = 0,

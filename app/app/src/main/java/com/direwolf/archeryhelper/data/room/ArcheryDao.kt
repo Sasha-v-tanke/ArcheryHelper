@@ -111,6 +111,10 @@ interface ArcheryDao {
         return seriesId
     }
 
+    /**
+     * Calls [readLegacy] only if Room is empty, with the check inside the transaction.
+     * Imports the entire hierarchy atomically; exceptions propagate and roll back the transaction.
+     */
     @Transaction
     suspend fun importLegacyIfEmpty(readLegacy: () -> List<DistanceWithSeries>) {
         if (maxDistanceId() != null) return

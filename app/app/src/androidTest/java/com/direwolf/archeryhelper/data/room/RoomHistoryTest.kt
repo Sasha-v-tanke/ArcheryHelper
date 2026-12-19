@@ -246,6 +246,93 @@ class RoomHistoryTest {
         }
     }
 
+    @Test
+    fun failedLegacyImportRollsBackAndCanRetry() = runBlocking {
+        assertTrue(
+            prefs.edit()
+                .putString("distance_1", "legacy one")
+                .putInt("distance_1_series_1_shot_1_result", 11)
+                .putString("distance_2", "legacy two")
+                .putInt("distance_2_series_1_shot_1_result", 7)
+                .commit()
+        )
+        val originalPrefs = prefs.all.toMap()
+        val expected = listOf(
+            DistanceWithSeries(
+                DistanceEntity(1, "legacy one", 0, 50, "MANUAL"),
+                listOf(
+                    SeriesWithShots(
+                        SeriesEntity(1, 1, 1),
+                        listOf(ShotEntity(1, 1, 1, 11, null, null))
+                    )
+                )
+            ),
+            DistanceWithSeries(
+                DistanceEntity(2, "legacy two", 0, 50, "MANUAL"),
+                listOf(
+                    SeriesWithShots(
+                        SeriesEntity(2, 2, 1),
+                        listOf(ShotEntity(2, 2, 1, 7, null, null))
+                    )
+                )
+            )
+        )
+
+        withDatabase { database ->
+            database.openHelper.writableDatabase.execSQL(
+                """
+                CREATE TRIGGER reject_second_distance BEFORE INSERT ON distances
+                WHEN NEW.id = 2 AND EXISTS (SELECT 1 FROM shots)
+                BEGIN SELECT RAISE(ABORT, 'synthetic legacy import failure'); END
+                """.trimIndent()
+            )
+            try {
+                SharedPrefsMigration.migrate(prefs, RoomArcheryRepository(database.archeryDao()))
+                fail("Second legacy distance must fail")
+            } catch (expected: SQLiteConstraintException) {
+                assertTrue(expected.message.orEmpty().contains("synthetic legacy import failure"))
+            }
+            assertEquals(originalPrefs, prefs.all)
+            assertTrue(!prefs.getBoolean(MIGRATION_DONE, false))
+        }
+
+        withDatabase { database ->
+            assertEquals(
+                "Partial legacy import persisted",
+                emptyList<DistanceWithSeries>(),
+                snapshot(database)
+            )
+            assertEquals(originalPrefs, prefs.all)
+            assertTrue(!prefs.getBoolean(MIGRATION_DONE, false))
+            database.openHelper.writableDatabase.execSQL("DROP TRIGGER reject_second_distance")
+            SharedPrefsMigration.migrate(prefs, RoomArcheryRepository(database.archeryDao()))
+            assertEquals(expected, snapshot(database))
+            assertEquals(originalPrefs + (MIGRATION_DONE to true), prefs.all)
+        }
+
+        withDatabase { database ->
+            assertEquals(expected, snapshot(database))
+            val repository = RoomArcheryRepository(database.archeryDao())
+            assertTrue(prefs.edit().remove(MIGRATION_DONE).commit())
+            SharedPrefsMigration.migrate(prefs, repository)
+            SharedPrefsMigration.migrate(prefs, repository)
+            assertEquals(expected, snapshot(database))
+            assertEquals(originalPrefs + (MIGRATION_DONE to true), prefs.all)
+        }
+
+        assertTrue(context.deleteDatabase(DATABASE_NAME))
+        createV1Fixture()
+        assertTrue(prefs.edit().remove(MIGRATION_DONE).commit())
+        withDatabase { database ->
+            SharedPrefsMigration.migrate(prefs, RoomArcheryRepository(database.archeryDao()))
+            assertFixture(database)
+            assertEquals(originalPrefs + (MIGRATION_DONE to true), prefs.all)
+        }
+        withDatabase { database ->
+            assertFixture(database)
+        }
+    }
+
     private suspend fun withDatabase(block: suspend (ArcheryDatabase) -> Unit) {
         val database = Room.databaseBuilder(context, ArcheryDatabase::class.java, DATABASE_NAME).build()
         try {

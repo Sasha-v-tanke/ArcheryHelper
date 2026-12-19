@@ -81,9 +81,6 @@ data class DistanceWithSeries(
 
 @Dao
 interface ArcheryDao {
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertDistance(entity: DistanceEntity): Long
-
     @Query("SELECT MAX(id) FROM distances")
     suspend fun maxDistanceId(): Long?
 

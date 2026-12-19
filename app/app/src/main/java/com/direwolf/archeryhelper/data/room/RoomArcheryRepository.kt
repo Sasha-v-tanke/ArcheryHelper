@@ -24,24 +24,6 @@ class RoomArcheryRepository(
         )
     }
 
-    suspend fun importDistance(
-        id: Long,
-        date: String,
-        createdAtMillis: Long,
-        distanceMeters: Int,
-        inputMode: InputMode
-    ) {
-        dao.insertDistance(
-            DistanceEntity(
-                id = id,
-                date = date,
-                createdAtMillis = createdAtMillis,
-                distanceMeters = distanceMeters,
-                inputMode = inputMode.name
-            )
-        )
-    }
-
     internal suspend fun importLegacyIfEmpty(readLegacy: () -> List<DistanceWithSeries>) {
         dao.importLegacyIfEmpty(readLegacy)
     }

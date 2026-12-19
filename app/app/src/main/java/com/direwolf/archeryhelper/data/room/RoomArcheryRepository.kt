@@ -16,15 +16,11 @@ class RoomArcheryRepository(
     override suspend fun createDistance(inputMode: InputMode, distanceMeters: Int): Long {
         val now = Date()
         val formatter = SimpleDateFormat("dd.MM.yy - HH:mm", Locale.getDefault())
-        val id = (getAllDistances().maxOfOrNull { it.number } ?: 0) + 1
-        return dao.insertDistance(
-            DistanceEntity(
-                id = id.toLong(),
-                date = formatter.format(now),
-                createdAtMillis = now.time,
-                distanceMeters = distanceMeters,
-                inputMode = inputMode.name
-            )
+        return dao.createDistance(
+            date = formatter.format(now),
+            createdAtMillis = now.time,
+            distanceMeters = distanceMeters,
+            inputMode = inputMode.name
         )
     }
 

@@ -84,6 +84,20 @@ interface ArcheryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertDistance(entity: DistanceEntity): Long
 
+    @Query("SELECT MAX(id) FROM distances")
+    suspend fun maxDistanceId(): Long?
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertNewDistance(entity: DistanceEntity): Long
+
+    @Transaction
+    suspend fun createDistance(date: String, createdAtMillis: Long, distanceMeters: Int, inputMode: String): Long {
+        val maxId = maxDistanceId() ?: 0L
+        check(maxId < Int.MAX_VALUE.toLong()) { "Distance ID exhausted" }
+        val id = maxId.coerceAtLeast(0L) + 1L
+        return insertNewDistance(DistanceEntity(id, date, createdAtMillis, distanceMeters, inputMode))
+    }
+
     @Insert
     suspend fun insertSeries(entity: SeriesEntity): Long
 

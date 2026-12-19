@@ -8,6 +8,11 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.direwolf.archeryhelper.domain.InputMode
 import com.direwolf.archeryhelper.domain.Shot
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
@@ -48,6 +53,47 @@ class RoomHistoryTest {
 
         withDatabase { database ->
             assertFixture(database)
+        }
+
+        assertConcurrentDistanceCreation()
+    }
+
+    private suspend fun assertConcurrentDistanceCreation() {
+        val created = mutableMapOf<Long, Int>()
+        withDatabase { database ->
+            val start = CompletableDeferred<Unit>()
+            val results = coroutineScope {
+                val tasks = (1..24).map { index ->
+                    async(Dispatchers.Default) {
+                        val repository = RoomArcheryRepository(database.archeryDao())
+                        start.await()
+                        repository.createDistance(InputMode.MANUAL, 20 + index) to (20 + index)
+                    }
+                }
+                start.complete(Unit)
+                tasks.awaitAll()
+            }
+            assertEquals((10L..33L).toList(), results.map { it.first }.sorted())
+            created.putAll(results)
+            assertEquals(24, created.size)
+        }
+
+        withDatabase { database ->
+            val actual = snapshot(database)
+            assertEquals(expectedFixture, actual.filter { it.distance.id in listOf(3L, 9L) })
+            assertEquals(26, actual.size)
+            val repository = RoomArcheryRepository(database.archeryDao())
+            for ((id, meters) in created) {
+                val row = actual.single { it.distance.id == id }
+                assertEquals(meters, row.distance.distanceMeters)
+                assertEquals("MANUAL", row.distance.inputMode)
+                assertTrue(row.series.isEmpty())
+                val distance = requireNotNull(repository.getDistance(id))
+                assertEquals(id.toInt(), distance.number)
+                assertEquals(meters, distance.distance)
+                assertEquals(InputMode.MANUAL, distance.inputMode)
+                assertTrue(distance.series.isEmpty())
+            }
         }
     }
 

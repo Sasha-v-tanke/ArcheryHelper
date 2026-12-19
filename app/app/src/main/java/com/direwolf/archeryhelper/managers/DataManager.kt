@@ -66,12 +66,6 @@ object DataManager {
         }
     }
 
-    fun getAllDistances(): List<com.direwolf.archeryhelper.domain.Distance> {
-        return runBlocking(Dispatchers.IO) {
-            repository.getAllDistances()
-        }
-    }
-
     fun getLastDistanceIndex(): Int {
         return runBlocking(Dispatchers.IO) {
             repository.getAllDistances().maxOfOrNull { it.number } ?: 0

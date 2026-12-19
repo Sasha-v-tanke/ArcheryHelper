@@ -5,6 +5,7 @@ import android.database.sqlite.SQLiteConstraintException
 import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.test.platform.app.InstrumentationRegistry
 import com.direwolf.archeryhelper.domain.InputMode
@@ -114,7 +115,9 @@ class RoomHistoryTest {
             assertEquals(listOf(3, 9), distances.map { it.number })
             val clickedIds = mutableListOf<Int>()
             val adapter = DistancesListAdapter(distances) { clickedIds.add(it) }
-            val parent = RecyclerView(context)
+            val parent = RecyclerView(context).apply {
+                layoutManager = LinearLayoutManager(context)
+            }
             assertEquals(2, adapter.itemCount)
             for (position in 0 until adapter.itemCount) {
                 val holder = adapter.onCreateViewHolder(parent, 0)
@@ -142,7 +145,9 @@ class RoomHistoryTest {
             assertEquals(25, repository.getDistance(10)?.distance)
             val clickedIds = mutableListOf<Int>()
             val adapter = DistancesListAdapter(distances) { clickedIds.add(it) }
-            val parent = RecyclerView(context)
+            val parent = RecyclerView(context).apply {
+                layoutManager = LinearLayoutManager(context)
+            }
             assertEquals(3, adapter.itemCount)
             for (position in 0 until adapter.itemCount) {
                 val holder = adapter.onCreateViewHolder(parent, 0)

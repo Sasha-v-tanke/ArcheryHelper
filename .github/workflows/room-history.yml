@@ -52,6 +52,7 @@ jobs:
               "sharedPrefsImportSurvivesReopenAndDoesNotDuplicate",
               "failedShotBatchLeavesNoPartialRowsAfterReopen",
               "failedRepositorySeriesLeavesHistoryUnchanged",
+              "failedLegacyImportRollsBackAndCanRetry",
           }
           reports = Path("app/app/build/outputs/androidTest-results/connected")
           executed = []

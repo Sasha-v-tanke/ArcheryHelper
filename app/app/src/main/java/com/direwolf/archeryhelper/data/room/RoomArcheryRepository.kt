@@ -42,6 +42,10 @@ class RoomArcheryRepository(
         )
     }
 
+    internal suspend fun importLegacyIfEmpty(readLegacy: () -> List<DistanceWithSeries>) {
+        dao.importLegacyIfEmpty(readLegacy)
+    }
+
     override suspend fun updateDistanceMeters(distanceId: Long, distanceMeters: Int) {
         dao.updateDistanceMeters(distanceId, distanceMeters)
     }

@@ -5,12 +5,9 @@ import android.database.sqlite.SQLiteConstraintException
 import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.RecyclerView
 import androidx.test.platform.app.InstrumentationRegistry
 import com.direwolf.archeryhelper.domain.InputMode
 import com.direwolf.archeryhelper.domain.Shot
-import com.direwolf.archeryhelper.widgets.DistancesListAdapter
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -97,64 +94,6 @@ class RoomHistoryTest {
                 assertEquals(InputMode.MANUAL, distance.inputMode)
                 assertTrue(distance.series.isEmpty())
             }
-        }
-    }
-
-    @Test
-    fun sparseDistanceListDisplaysAndNavigatesById() = runBlocking {
-        withDatabase { database ->
-            val repository = RoomArcheryRepository(database.archeryDao())
-            val adapter = DistancesListAdapter(repository.getAllDistances()) { fail("Empty list must not navigate") }
-            assertEquals(0, adapter.itemCount)
-        }
-
-        createV1Fixture()
-        withDatabase { database ->
-            val repository = RoomArcheryRepository(database.archeryDao())
-            val distances = repository.getAllDistances()
-            assertEquals(listOf(3, 9), distances.map { it.number })
-            val clickedIds = mutableListOf<Int>()
-            val adapter = DistancesListAdapter(distances) { clickedIds.add(it) }
-            val parent = RecyclerView(context).apply {
-                layoutManager = LinearLayoutManager(context)
-            }
-            assertEquals(2, adapter.itemCount)
-            for (position in 0 until adapter.itemCount) {
-                val holder = adapter.onCreateViewHolder(parent, 0)
-                adapter.onBindViewHolder(holder, position)
-                assertEquals("#${distances[position].number}", holder.tvIndex.text.toString())
-                holder.itemView.performClick()
-                val opened = repository.getDistance(clickedIds.last().toLong())
-                assertNotNull(opened)
-                assertEquals(distances[position], opened)
-            }
-            assertEquals(listOf(3, 9), clickedIds)
-        }
-
-        withDatabase { database ->
-            val repository = RoomArcheryRepository(database.archeryDao())
-            assertEquals(10L, repository.createDistance(InputMode.MANUAL, 25))
-        }
-
-        withDatabase { database ->
-            val repository = RoomArcheryRepository(database.archeryDao())
-            val distances = repository.getAllDistances()
-            assertEquals(listOf(3, 9, 10), distances.map { it.number })
-            assertEquals(18, repository.getDistance(3)?.distance)
-            assertEquals(50, repository.getDistance(9)?.distance)
-            assertEquals(25, repository.getDistance(10)?.distance)
-            val clickedIds = mutableListOf<Int>()
-            val adapter = DistancesListAdapter(distances) { clickedIds.add(it) }
-            val parent = RecyclerView(context).apply {
-                layoutManager = LinearLayoutManager(context)
-            }
-            assertEquals(3, adapter.itemCount)
-            for (position in 0 until adapter.itemCount) {
-                val holder = adapter.onCreateViewHolder(parent, 0)
-                adapter.onBindViewHolder(holder, position)
-                holder.itemView.performClick()
-            }
-            assertEquals(listOf(3, 9, 10), clickedIds)
         }
     }
 

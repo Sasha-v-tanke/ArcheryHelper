@@ -111,6 +111,17 @@ interface ArcheryDao {
         return seriesId
     }
 
+    @Transaction
+    suspend fun importLegacyIfEmpty(readLegacy: () -> List<DistanceWithSeries>) {
+        if (maxDistanceId() != null) return
+        for (distance in readLegacy()) {
+            insertNewDistance(distance.distance)
+            for (series in distance.series) {
+                insertSeriesWithShots(series.series, series.shots)
+            }
+        }
+    }
+
     @Query("UPDATE distances SET distanceMeters = :distanceMeters WHERE id = :distanceId")
     suspend fun updateDistanceMeters(distanceId: Long, distanceMeters: Int)
 

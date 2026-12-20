@@ -64,11 +64,12 @@ class RoomHistoryTest {
         var detailsActivity: DetailedStatisticsActivity? = null
         var detailMonitor: Instrumentation.ActivityMonitor? = null
         try {
-            detailMonitor = instrumentation.addMonitor(
+            val firstDetailMonitor = instrumentation.addMonitor(
                 DetailedStatisticsActivity::class.java.name,
                 null,
                 false
             )
+            detailMonitor = firstDetailMonitor
             val emptyActivity = instrumentation.startActivitySync(
                 Intent(context, StatisticsActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -157,7 +158,7 @@ class RoomHistoryTest {
             detailsActivity?.finish()
             instrumentation.waitForIdleSync()
             detailsActivity = null
-            instrumentation.removeMonitor(detailMonitor)
+            instrumentation.removeMonitor(firstDetailMonitor)
             val secondDetailMonitor = instrumentation.addMonitor(
                 DetailedStatisticsActivity::class.java.name,
                 null,

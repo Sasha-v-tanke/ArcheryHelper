@@ -12,7 +12,6 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.direwolf.archeryhelper.R
 import com.direwolf.archeryhelper.managers.DataManager
-import com.direwolf.archeryhelper.utils.Distance
 import com.direwolf.archeryhelper.widgets.DistancesListAdapter
 
 class StatisticsActivity : TemplateActivity() {
@@ -30,12 +29,9 @@ class StatisticsActivity : TemplateActivity() {
         val recyclerView: RecyclerView = findViewById(R.id.distancesList)
         recyclerView.layoutManager = LinearLayoutManager(this)
 
-        val distances = mutableListOf<Distance>()
-        for (i in 1..DataManager.getLastDistanceIndex()) {
-            distances.add(DataManager.loadDistance(i))
-        }
+        val distances = DataManager.getAllDistances()
 
-        if (distances.size == 0) {
+        if (distances.isEmpty()) {
             findViewById<TextView>(R.id.empty).visibility = TextView.VISIBLE
             recyclerView.visibility = RecyclerView.GONE
         } else {

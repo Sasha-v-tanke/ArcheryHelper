@@ -53,6 +53,7 @@ jobs:
               "failedShotBatchLeavesNoPartialRowsAfterReopen",
               "failedRepositorySeriesLeavesHistoryUnchanged",
               "failedLegacyImportRollsBackAndCanRetry",
+              "sparseHistoryScreenUsesPersistedIdsAndNavigatesById",
           }
           reports = Path("app/app/build/outputs/androidTest-results/connected")
           executed = []

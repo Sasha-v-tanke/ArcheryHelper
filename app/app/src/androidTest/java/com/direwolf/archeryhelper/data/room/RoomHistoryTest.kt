@@ -5,8 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.database.sqlite.SQLiteConstraintException
 import android.database.sqlite.SQLiteDatabase
-import android.widget.TextView
 import android.view.View
+import android.widget.TextView
 import androidx.room.Room
 import androidx.recyclerview.widget.RecyclerView
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -69,20 +69,21 @@ class RoomHistoryTest {
                 null,
                 false
             )
-            statisticsActivity = instrumentation.startActivitySync(
+            val emptyActivity = instrumentation.startActivitySync(
                 Intent(context, StatisticsActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             ) as StatisticsActivity
+            statisticsActivity = emptyActivity
             instrumentation.waitForIdleSync()
             assertEquals(
                 View.GONE,
-                statisticsActivity.findViewById<RecyclerView>(R.id.distancesList).visibility
+                emptyActivity.findViewById<RecyclerView>(R.id.distancesList).visibility
             )
             assertEquals(
                 View.VISIBLE,
-                statisticsActivity.findViewById<TextView>(R.id.empty).visibility
+                emptyActivity.findViewById<TextView>(R.id.empty).visibility
             )
-            statisticsActivity.finish()
+            emptyActivity.finish()
             instrumentation.waitForIdleSync()
             statisticsActivity = null
 
@@ -130,15 +131,16 @@ class RoomHistoryTest {
 
             val screenDistances = DataManager.getAllDistances()
             assertEquals(listOf(3, 9), screenDistances.map { it.number })
-            statisticsActivity = instrumentation.startActivitySync(
+            val historyActivity = instrumentation.startActivitySync(
                 Intent(context, StatisticsActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             ) as StatisticsActivity
+            statisticsActivity = historyActivity
             instrumentation.waitForIdleSync()
 
-            val recycler = statisticsActivity.findViewById<RecyclerView>(R.id.distancesList)
+            val recycler = historyActivity.findViewById<RecyclerView>(R.id.distancesList)
             assertEquals(View.VISIBLE, recycler.visibility)
-            assertEquals(View.GONE, statisticsActivity.findViewById<TextView>(R.id.empty).visibility)
+            assertEquals(View.GONE, historyActivity.findViewById<TextView>(R.id.empty).visibility)
             assertEquals(2, recycler.adapter?.itemCount)
             assertEquals(2, recycler.childCount)
 
@@ -146,7 +148,7 @@ class RoomHistoryTest {
             assertEquals("#3", row3.findViewById<TextView>(R.id.tvDistanceIndex).text.toString())
             assertEquals("18м", row3.findViewById<TextView>(R.id.tvDistance).text.toString())
             instrumentation.runOnMainSync { row3.performClick() }
-            detailsActivity = detailMonitor.waitForActivityWithTimeout(5000) as? DetailedStatisticsActivity
+            detailsActivity = firstDetailMonitor.waitForActivityWithTimeout(5000) as? DetailedStatisticsActivity
             assertNotNull(detailsActivity)
             assertEquals(3, detailsActivity?.intent?.getIntExtra("distance_index", -1))
             assertTrue(detailsActivity?.findViewById<TextView>(R.id.description)?.text.toString().contains("18м"))
@@ -156,17 +158,18 @@ class RoomHistoryTest {
             instrumentation.waitForIdleSync()
             detailsActivity = null
             instrumentation.removeMonitor(detailMonitor)
-            detailMonitor = instrumentation.addMonitor(
+            val secondDetailMonitor = instrumentation.addMonitor(
                 DetailedStatisticsActivity::class.java.name,
                 null,
                 false
             )
+            detailMonitor = secondDetailMonitor
 
             val row9 = recycler.getChildAt(1)
             assertEquals("#9", row9.findViewById<TextView>(R.id.tvDistanceIndex).text.toString())
             assertEquals("50м", row9.findViewById<TextView>(R.id.tvDistance).text.toString())
             instrumentation.runOnMainSync { row9.performClick() }
-            detailsActivity = detailMonitor.waitForActivityWithTimeout(5000) as? DetailedStatisticsActivity
+            detailsActivity = secondDetailMonitor.waitForActivityWithTimeout(5000) as? DetailedStatisticsActivity
             assertNotNull(detailsActivity)
             assertEquals(9, detailsActivity?.intent?.getIntExtra("distance_index", -1))
             assertTrue(detailsActivity?.findViewById<TextView>(R.id.description)?.text.toString().contains("50м"))

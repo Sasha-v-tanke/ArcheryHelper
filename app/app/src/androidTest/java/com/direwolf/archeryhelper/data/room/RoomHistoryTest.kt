@@ -1,12 +1,21 @@
 package com.direwolf.archeryhelper.data.room
 
+import android.app.Instrumentation
 import android.content.Context
+import android.content.Intent
 import android.database.sqlite.SQLiteConstraintException
 import android.database.sqlite.SQLiteDatabase
+import android.widget.TextView
+import android.view.View
 import androidx.room.Room
+import androidx.recyclerview.widget.RecyclerView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.direwolf.archeryhelper.R
+import com.direwolf.archeryhelper.activities.DetailedStatisticsActivity
+import com.direwolf.archeryhelper.activities.StatisticsActivity
 import com.direwolf.archeryhelper.domain.InputMode
+import com.direwolf.archeryhelper.managers.DataManager
 import com.direwolf.archeryhelper.domain.Shot
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -41,6 +50,137 @@ class RoomHistoryTest {
     fun tearDown() {
         context.deleteDatabase(DATABASE_NAME)
         assertTrue(prefs.edit().clear().commit())
+    }
+
+    @Test
+    fun sparseHistoryScreenUsesPersistedIdsAndNavigatesById() = runBlocking {
+        DataManager.clearAllData()
+        val database = Room.databaseBuilder(
+            context,
+            ArcheryDatabase::class.java,
+            APP_DATABASE_NAME
+        ).build()
+        var statisticsActivity: StatisticsActivity? = null
+        var detailsActivity: DetailedStatisticsActivity? = null
+        var detailMonitor: Instrumentation.ActivityMonitor? = null
+        try {
+            detailMonitor = instrumentation.addMonitor(
+                DetailedStatisticsActivity::class.java.name,
+                null,
+                false
+            )
+            statisticsActivity = instrumentation.startActivitySync(
+                Intent(context, StatisticsActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ) as StatisticsActivity
+            instrumentation.waitForIdleSync()
+            assertEquals(
+                View.GONE,
+                statisticsActivity.findViewById<RecyclerView>(R.id.distancesList).visibility
+            )
+            assertEquals(
+                View.VISIBLE,
+                statisticsActivity.findViewById<TextView>(R.id.empty).visibility
+            )
+            statisticsActivity.finish()
+            instrumentation.waitForIdleSync()
+            statisticsActivity = null
+
+            val repository = RoomArcheryRepository(database.archeryDao())
+            val createdIds = (1..9).map { index ->
+                repository.createDistance(
+                    InputMode.MANUAL,
+                    when (index) {
+                        3 -> 18
+                        9 -> 50
+                        else -> 25
+                    }
+                )
+            }
+            assertEquals((1L..9L).toList(), createdIds)
+            repository.addSeries(3, 1, listOf(Shot(1, 8)))
+            repository.addSeries(9, 1, listOf(Shot(1, 10)))
+            database.close()
+
+            SQLiteDatabase.openDatabase(
+                context.getDatabasePath(APP_DATABASE_NAME).path,
+                null,
+                SQLiteDatabase.OPEN_READWRITE
+            ).use { sqlite ->
+                sqlite.execSQL("PRAGMA foreign_keys = ON")
+                sqlite.execSQL("DELETE FROM distances WHERE id NOT IN (3, 9)")
+            }
+
+            val reopened = Room.databaseBuilder(
+                context,
+                ArcheryDatabase::class.java,
+                APP_DATABASE_NAME
+            ).build()
+            try {
+                val reopenedRepository = RoomArcheryRepository(reopened.archeryDao())
+                val persisted = reopenedRepository.getAllDistances()
+                assertEquals(listOf(3, 9), persisted.map { it.number })
+                assertEquals(18, reopenedRepository.getDistance(3)?.distance)
+                assertEquals(50, reopenedRepository.getDistance(9)?.distance)
+                assertEquals(listOf(8), reopenedRepository.getDistance(3)?.series?.single()?.shots?.map { it.result })
+                assertEquals(listOf(10), reopenedRepository.getDistance(9)?.series?.single()?.shots?.map { it.result })
+            } finally {
+                reopened.close()
+            }
+
+            val screenDistances = DataManager.getAllDistances()
+            assertEquals(listOf(3, 9), screenDistances.map { it.number })
+            statisticsActivity = instrumentation.startActivitySync(
+                Intent(context, StatisticsActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ) as StatisticsActivity
+            instrumentation.waitForIdleSync()
+
+            val recycler = statisticsActivity.findViewById<RecyclerView>(R.id.distancesList)
+            assertEquals(View.VISIBLE, recycler.visibility)
+            assertEquals(View.GONE, statisticsActivity.findViewById<TextView>(R.id.empty).visibility)
+            assertEquals(2, recycler.adapter?.itemCount)
+            assertEquals(2, recycler.childCount)
+
+            val row3 = recycler.getChildAt(0)
+            assertEquals("#3", row3.findViewById<TextView>(R.id.tvDistanceIndex).text.toString())
+            assertEquals("18м", row3.findViewById<TextView>(R.id.tvDistance).text.toString())
+            instrumentation.runOnMainSync { row3.performClick() }
+            detailsActivity = detailMonitor.waitForActivityWithTimeout(5000) as? DetailedStatisticsActivity
+            assertNotNull(detailsActivity)
+            assertEquals(3, detailsActivity?.intent?.getIntExtra("distance_index", -1))
+            assertTrue(detailsActivity?.findViewById<TextView>(R.id.description)?.text.toString().contains("18м"))
+            assertEquals("Сумма: 8", detailsActivity?.findViewById<TextView>(R.id.distanceSum)?.text.toString())
+            assertEquals("Выстрелы: 1", detailsActivity?.findViewById<TextView>(R.id.shotsCount)?.text.toString())
+            detailsActivity?.finish()
+            instrumentation.waitForIdleSync()
+            detailsActivity = null
+            instrumentation.removeMonitor(detailMonitor)
+            detailMonitor = instrumentation.addMonitor(
+                DetailedStatisticsActivity::class.java.name,
+                null,
+                false
+            )
+
+            val row9 = recycler.getChildAt(1)
+            assertEquals("#9", row9.findViewById<TextView>(R.id.tvDistanceIndex).text.toString())
+            assertEquals("50м", row9.findViewById<TextView>(R.id.tvDistance).text.toString())
+            instrumentation.runOnMainSync { row9.performClick() }
+            detailsActivity = detailMonitor.waitForActivityWithTimeout(5000) as? DetailedStatisticsActivity
+            assertNotNull(detailsActivity)
+            assertEquals(9, detailsActivity?.intent?.getIntExtra("distance_index", -1))
+            assertTrue(detailsActivity?.findViewById<TextView>(R.id.description)?.text.toString().contains("50м"))
+            assertEquals("Сумма: 10", detailsActivity?.findViewById<TextView>(R.id.distanceSum)?.text.toString())
+            assertEquals("Выстрелы: 1", detailsActivity?.findViewById<TextView>(R.id.shotsCount)?.text.toString())
+        } finally {
+            if (detailMonitor != null) instrumentation.removeMonitor(detailMonitor)
+            instrumentation.runOnMainSync {
+                detailsActivity?.finish()
+                statisticsActivity?.finish()
+            }
+            database.close()
+            DataManager.clearAllData()
+        }
     }
 
     @Test
@@ -459,6 +599,7 @@ class RoomHistoryTest {
 
     private companion object {
         const val DATABASE_NAME = "room_history_test.db"
+        const val APP_DATABASE_NAME = "archery_data.db"
         const val PREFS_NAME = "room_history_test_prefs"
         const val MIGRATION_DONE = "room_migration_v1_done"
     }

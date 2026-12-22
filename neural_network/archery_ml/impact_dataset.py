@@ -51,11 +51,17 @@ class CanonicalImpactDataset(Dataset):
         brightness: float = 0.15,
         input_mean: tuple[float, float, float] = (0.0, 0.0, 0.0),
         input_std: tuple[float, float, float] = (1.0, 1.0, 1.0),
+        review_policy: str = "production",
+        data_root: Path | None = None,
     ) -> None:
         if input_size < 64 or input_size % 32 or stride != 2:
             raise ValueError("Stage 4 requires input multiple of 32 and stride 2")
         if not 0 <= horizontal_flip_prob <= 1 or brightness < 0:
             raise ValueError("invalid augmentation parameters")
+        if review_policy not in ("production", "refinement"):
+            raise ValueError("unknown canonical review policy")
+        if review_policy == "refinement" and data_root is None:
+            raise ValueError("experimental refinement requires explicit data root")
         self.input_size = input_size
         self.sigma = sigma
         self.augment = augment
@@ -68,10 +74,14 @@ class CanonicalImpactDataset(Dataset):
         self.input_mean = torch.tensor(input_mean, dtype=torch.float32).view(3, 1, 1)
         self.input_std = torch.tensor(input_std, dtype=torch.float32).view(3, 1, 1)
         self.records: list[FaceRecord] = []
-        workspace_root = manifest_dir.parent.resolve()
+        workspace_root = (data_root or manifest_dir.parent).resolve()
         self.unprepared_samples = 0
         for sample in view:
-            entries = (sample.capture_metadata or {}).get("canonical_faces")
+            metadata = sample.capture_metadata or {}
+            entries = metadata.get("canonical_faces" if review_policy == "production"
+                                   else "refinement_faces")
+            if review_policy == "refinement" and metadata.get("stage4_review") is not None:
+                raise ValueError(f"production review cannot be reused as experimental seed: {sample.id}")
             if entries is None:
                 if sample.annotations:
                     raise ValueError(f"canonical impacts without Stage 3 crops in {sample.id}")
@@ -83,7 +93,12 @@ class CanonicalImpactDataset(Dataset):
             if not original.is_relative_to(workspace_root) or not original.is_file():
                 raise ValueError(f"missing or external original source image for {sample.id}")
             original_sha = hashlib.sha256(original.read_bytes()).hexdigest()
-            attested_sha = ((sample.capture_metadata or {}).get("stage4_review") or {}).get("source_image_sha256")
+            attestation = metadata.get("stage4_review" if review_policy == "production"
+                                       else "refinement_review") or {}
+            attested_sha = attestation.get("source_image_sha256")
+            if review_policy == "refinement" and (type(attestation.get("owner_review_revision")) is not int
+                    or attestation["owner_review_revision"] < 1 or attested_sha != original_sha):
+                raise ValueError(f"invalid owner review provenance in {sample.id}")
             if attested_sha is not None and attested_sha != original_sha:
                 raise ValueError(f"original image SHA256 differs from Stage 4 review in {sample.id}")
             indices = [entry.get("face_index") for entry in entries]
@@ -95,9 +110,17 @@ class CanonicalImpactDataset(Dataset):
                 expected_count = 3 if sample.target_metadata.format == "TRIPLE" else 1
                 if set(indices) != set(range(expected_count)):
                     raise ValueError(f"incomplete canonical face layout in {sample.id}")
-            verify_negative_faces(sample, indices)
+            if review_policy == "production":
+                verify_negative_faces(sample, indices)
+            else:
+                actual_empty = set(indices) - {point.face_index for point in sample.annotations}
+                declared = attestation.get("verified_empty_faces")
+                if (not isinstance(declared, list) or any(type(i) is not int for i in declared)
+                        or len(set(declared)) != len(declared) or set(declared) != actual_empty):
+                    raise ValueError(f"invalid owner-reviewed empty faces in {sample.id}")
             for entry in entries:
-                if entry.get("annotation_status") != "verified":
+                expected_status = "verified" if review_policy == "production" else "owner_verified"
+                if entry.get("annotation_status") != expected_status:
                     raise ValueError(f"unverified canonical labels in {sample.id}")
                 name = entry.get("image_path")
                 if not isinstance(name, str) or not name.strip():

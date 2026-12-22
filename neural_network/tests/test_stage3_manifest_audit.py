@@ -140,6 +140,13 @@ class ManifestGeometryAuditTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate JSON key"):
             audit(self.binding, self.root, self.geometry_dir)
 
+    def test_foreign_geometry_is_reported(self):
+        self._freeze()
+        result = self._result()
+        self._write_geometry({sha256(self.photo): result, "f" * 64: {}})
+        self.assertEqual(audit(self.binding, self.root, self.geometry_dir)["foreign_geometry_keys"],
+                         ["f" * 64])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -43,6 +43,9 @@ def freeze(manifest: Path, snapshot: Path, root: Path, binding: Path, inputs: Pa
     if frozen.get("manifest_sha256") != manifest_hash:
         raise ValueError("snapshot manifest SHA256 mismatch")
     rows = source["samples"]
+    source_ids = {item["id"] for item in frozen.get("sources", [])}
+    if source_ids and any(sample.get("source_id") not in source_ids for sample in rows):
+        raise ValueError("manifest source ID differs from snapshot")
     ids, hashes, records = set(), set(), []
     for sample in rows:
         image_id = sample["id"]
@@ -160,9 +163,11 @@ def audit(binding: Path, root: Path, geometry_dir: Path) -> dict:
                         "faces": faces, "reasons": sorted(set(reasons)),
                         "eligible_for_owner_review": not reasons})
     counts = Counter(reason for record in records for reason in record["reasons"])
+    foreign = sorted(set(geometries) - hashes)
     return {"schema_version": 1, "binding_sha256": sha256(binding),
             "geometry_results_sha256": sha256(results_file),
             "total": len(records), "geometry_index_records": len(geometries),
+            "foreign_geometry_keys": foreign,
             "ready": sum(r["geometry_status"] == "READY" for r in records),
             "eligible_for_owner_review": sum(r["eligible_for_owner_review"] for r in records),
             "reason_counts": dict(sorted(counts.items())), "records": records}
